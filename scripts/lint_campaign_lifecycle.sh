@@ -37,11 +37,24 @@ retarget_campaign() {
     validator_unlock
     say "retargeted $target to $destination at $new_tip; queue, claims and identity preserved"
 }
+# Derive the canonical GitHub repository identity from the configured origin.
+github_remote_slug() {
+    local remote slug
+    remote=$(git_repo remote get-url origin) || return 1
+    case "$remote" in
+        https://github.com/*) slug=${remote#https://github.com/} ;;
+        git@github.com:*) slug=${remote#git@github.com:} ;;
+        *) return 1 ;;
+    esac
+    slug=${slug%.git}
+    [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+    printf '%s\n' "$slug"
+}
 # Close only the issue explicitly represented by a successfully published
 # queue record, and only when its accepted commit is reachable from main.
 # Failed API calls remain retryable without changing validation acceptance.
 close_published_issue() (
-    local record=$1 tip=$2 issue job accepted url remote slug ledger close_fd
+    local record=$1 tip=$2 issue job accepted url slug ledger close_fd
     [[ "$direct_default" == true && -f "$state/issues.json" ]] || return 0
     issue=$(jq -r '.issue // empty' "$record")
     [[ -n "$issue" ]] || return 0
@@ -56,13 +69,7 @@ close_published_issue() (
     read -r accepted <"$state/queue/$job.merged"
     git_repo merge-base --is-ancestor "$accepted" "$tip" || return 0
     url=$(jq -r --arg issue "$issue" '.[]|select(.id==$issue)|.url // empty' "$state/issues.json")
-    remote=$(git_repo remote get-url origin)
-    case "$remote" in
-        https://github.com/*) slug=${remote#https://github.com/} ;;
-        git@github.com:*) slug=${remote#git@github.com:} ;;
-        *) return 0 ;;
-    esac
-    slug=${slug%.git}
+    slug=$(github_remote_slug) || return 0
     [[ "$url" == "https://github.com/$slug/issues/$issue" ]] || return 0
     if gh issue close "$url" --reason completed --comment "Accepted into $target at https://github.com/$slug/commit/$accepted."; then
         printf '%s\n' "$accepted" >"$ledger.tmp"

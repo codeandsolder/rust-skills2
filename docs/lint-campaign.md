@@ -267,8 +267,12 @@ whole-workspace lint or smoke run. The actual hosted CI workflow owns the
 current strict policy and full regression suite; repair failures on main.
 Finish refuses
 while any task remains unpublished. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.
-All existing IDs and started task definitions are retained, the DAG is validated,
-and manifest snapshots are preserved. Merge conflicts are recorded with their
+All existing IDs and started task execution definitions are retained, the DAG is
+validated, and manifest snapshots are preserved. A started task with a missing
+or empty closure URL may be enriched with the exact GitHub URL for its numeric
+issue ID and configured origin repository. This is explicit closure metadata;
+changing an existing closure URL or any other started task field is rejected.
+Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
 paths and target revision. `recover` merges the latest target into the recovered
 worker checkout, leaving conflicts for the worker to resolve and commit.
 Publication still checks the exact merged candidate. Lint mode remains file-exclusive.
