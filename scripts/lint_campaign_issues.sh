@@ -110,9 +110,9 @@ require_finished_issues() {
     fi
 }
 
-# Atomic replacement; retain all IDs and definitions of started tasks.
+# Atomic replacement; retain all IDs and execution definitions of started tasks.
 amend_issues() (
-    local input=$1 staged digest manifest
+    local input=$1 staged digest manifest slug
     check_tools
     [[ -f "$state/issues.json" ]] || die "not an issue campaign"
     staged=$(mktemp "$state/.issues.XXXXXX")
@@ -123,7 +123,8 @@ amend_issues() (
     [[ -f "$registry" && "$(cat "$registry")" == "$state" ]] || die "campaign closed during amendment"
     [[ ! -e "$state/migrating" ]] || die "campaign migration in progress"
     expire_claims
-    jq -e --slurpfile old "$state/issues.json" \
+    slug=$(github_remote_slug || true)
+    jq -e --arg slug "$slug" --slurpfile old "$state/issues.json" \
         --slurpfile claims <(issue_claims) --slurpfile queue <(queue_records) \
         --slurpfile expired <(shopt -s nullglob; records=("$state/expired/"*.json); if ((${#records[@]})); then jq -s . "${records[@]}"; else printf '[]\n'; fi) '
       . as $new |
@@ -131,7 +132,14 @@ amend_issues() (
       ($new | map({key:.id,value:.}) | from_entries) as $after |
       ([$claims[0][].issue, $queue[0][].issue, $expired[0][].issue] | map(select(. != null)) | unique) as $started |
       if (($before|keys) - ($after|keys) | length) != 0 then error("cannot remove existing issues")
-      elif any($started[]; $before[.] != $after[.]) then error("cannot redefine started issues")
+      elif any($started[]; . as $id |
+          $before[$id] as $previous | $after[$id] as $next |
+          $previous != $next and
+          ( ($slug | length) > 0 and
+            ($previous.url == null or $previous.url == "") and
+            $next.url == ("https://github.com/" + $slug + "/issues/" + $id) and
+            ($previous | del(.url)) == ($next | del(.url)) | not))
+      then error("cannot redefine started issues")
       else true end
     ' "$staged" >/dev/null || die "invalid live issue amendment"
     mkdir -p "$state/manifests"

@@ -98,4 +98,28 @@ trap 'rm -rf -- "$tmp"' EXIT
 [[ $(jq -er .status "$state/queue/000000002.json") == published ]]
 ! grep -q 'error retrieving current directory' "$tmp/serve.log"
 [[ $(git -C "$repo" show origin/main:README.md) == $'initial\nworker change' ]]
+# The accepted task intentionally had no GitHub closure URL. An explicit
+# canonical URL can be supplied later, but no execution definition or
+# existing closure target may be changed. Use a configured GitHub origin
+# only for metadata amendment; all Git publication above was to the real
+# local bare repository, and no GitHub API calls are made by this test.
+rm -f -- "$state/migrating"
+jq '.[0].url="https://github.com/example/campaign/issues/1"' "$state/issues.json" > "$tmp/enriched.json"
+if run amend-issues "$tmp/enriched.json"; then echo 'non-GitHub origin accepted closure URL' >&2; exit 1; fi
+git -C "$repo" remote set-url origin https://github.com/example/campaign.git
+for url in https://github.com/example/other/issues/1 https://github.com/example/campaign/issues/2; do
+    jq --arg url "$url" '.[0].url=$url' "$state/issues.json" > "$tmp/invalid.json"
+    if run amend-issues "$tmp/invalid.json"; then echo 'noncanonical closure URL accepted' >&2; exit 1; fi
+done
+jq '.[0].title="changed definition"' "$tmp/enriched.json" > "$tmp/invalid.json"
+if run amend-issues "$tmp/invalid.json"; then echo 'closure enrichment changed execution definition' >&2; exit 1; fi
+run amend-issues "$tmp/enriched.json"
+run amend-issues "$tmp/enriched.json"
+cmp "$tmp/enriched.json" "$state/issues.json"
+for change in 'del(.[0].url)' '.[0].url="https://github.com/example/campaign/issues/2"'; do
+    jq "$change" "$state/issues.json" > "$tmp/invalid.json"
+    if run amend-issues "$tmp/invalid.json"; then echo 'existing closure URL changed' >&2; exit 1; fi
+done
+[[ $(jq -er .status "$state/queue/000000002.json") == published ]]
+git -C "$repo" remote set-url origin "$tmp/origin.git"
 printf 'Direct-main campaign lifecycle passed\n'
