@@ -38,6 +38,8 @@ STATE and WORKTREE_ROOT must be absolute, outside repository worktrees.
 init runs inside the target Git repository. All workers use the same local
 Git common directory and STATE. Remote is origin; TARGET is an existing
 branch, including the default branch. Require the managed RUSTC_WRAPPER.
+The shared smoke command is mandatory before every publication and receives
+the actual target baseline SHA as positional argument $1.
 LINT_CAMPAIGN_NIGHTLY (default nightly) is fixed at init, including the
 actual rustc version. Use nightly for every campaign build and test.
 Set LINT_CAMPAIGN_RUSTUP_HOME to an isolated Rustup home to persist the
@@ -109,7 +111,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_queue.sh scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_queue.sh scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -287,18 +289,19 @@ compare_inventory() {
     ' || die "lint progress/regression check failed"
 }
 validate() {
-    local revision=$1 dir="$state/build/validator"
+    local revision=$1 baseline=$2 dir="$state/build/validator"
     clean_at "$work"
     (
         cd "$work" || exit
         configure_campaign_build "$dir"
         local started=$SECONDS
-        if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
-            printf 'Shared smoke command: %s\n' "$smoke"
-            started=$SECONDS
-            bash -euo pipefail -c "$smoke" || exit
-            printf 'Timing: shared smoke %ss\n' "$((SECONDS-started))"
-        fi
+        # Publication validates the merged candidate, not merely the worker's
+        # branch. Every campaign runs its configured shared gate. Pass the
+        # actual comparison baseline as $1 (including fast-forward batches).
+        printf 'Shared smoke command: %s\n' "$smoke"
+        started=$SECONDS
+        bash -euo pipefail -c "$smoke" campaign-ci "$baseline" || exit
+        printf 'Timing: shared smoke %ss\n' "$((SECONDS-started))"
         printf 'Worker focused command: %s\n' "$focused"
         started=$SECONDS
         bash -euo pipefail -c "$focused" || exit
