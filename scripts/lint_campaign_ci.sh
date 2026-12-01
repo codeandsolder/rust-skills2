@@ -15,11 +15,19 @@ cd "$root"
 [[ "$base" =~ ^[0-9a-f]{40}$ ]]
 git merge-base --is-ancestor "$base" HEAD
 scratch=$(mktemp -d "$(dirname "$CARGO_TARGET_DIR")/ci-parity.XXXXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
-export GITHUB_WORKSPACE="$root" RUNNER_TEMP="$scratch"
+cleanup() {
+    local rc=$?
+    if [[ -f "$scratch/summary.md" ]]; then cat "$scratch/summary.md"; fi
+    if (( rc != 0 )) && [[ -f "$scratch/clones/doppelscan-report.json" ]]; then
+        jq '.new' "$scratch/clones/doppelscan-report.json"
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+export GITHUB_WORKSPACE="$root" RUNNER_TEMP="$scratch" GITHUB_STEP_SUMMARY="$scratch/summary.md"
 # Parse YAML, including multiline command scalars, without reimplementing its
 # syntax. The only Python use is CI configuration parsing, via pinned uv.
-uv run --no-project --with pyyaml==6.0.3 python - "$root" >"$scratch/plan.json" <<'PY'
+uv run --no-project --with pyyaml==6.0.3 python -E - "$root" >"$scratch/plan.json" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -79,7 +87,7 @@ run_shared() {
     shared="$scratch/shared-$sha"
     materialize "$shared_repo" "$sha" "$shared"
 }
-for kind in strict-rust source-quality clone-regression quarantine rust-sccache; do
+for kind in source-quality clone-regression quarantine strict-rust rust-sccache; do
     while IFS= read -r entry; do
         ref=$(jq -er .ref <<<"$entry")
         echo "campaign CI: $kind @ $ref"
@@ -89,6 +97,10 @@ for kind in strict-rust source-quality clone-regression quarantine rust-sccache;
                 materialize "$skills_repo" "$ref" "$gate"
                 # The strict workflow has its own immutable shared-action pin.
                 shared_ref=$(sed -nE 's|^[[:space:]]*uses: codeandsolder/ci-workflows/\.github/actions/resolve-rust-toolchain@([0-9a-f]{40}).*$|\1|p' "$gate/.github/workflows/strict-rust.yml")
+                for action in workflow-concurrency-policy rust-ci-sccache-policy rust-dependency-quality; do
+                    action_ref=$(sed -nE "s|^[[:space:]]*uses: codeandsolder/ci-workflows/\\.github/actions/$action@([0-9a-f]{40}).*$|\\1|p" "$gate/.github/workflows/strict-rust.yml")
+                    [[ "$action_ref" == "$shared_ref" ]] || { echo "unsupported mixed strict policy pins: $action" >&2; exit 2; }
+                done
                 run_shared "$shared_ref"
                 actual=$(node "$shared/.github/actions/resolve-rust-toolchain/select.mjs" resolve routine "$RUSTUP_TOOLCHAIN" "$root")
                 [[ "$actual" == "$RUSTUP_TOOLCHAIN" ]]
