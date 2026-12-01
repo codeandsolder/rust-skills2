@@ -170,16 +170,14 @@ validate_job() {
         fi
         revision=$(git_work rev-parse HEAD)
         scope_diff "$tip" "$revision"
-        # Direct-main issue campaigns have one whole-workspace policy gate:
-        # the repository's actual hosted CI. Do not apply a second, pinned
-        # historical Clippy inventory or require unrelated main debt to vanish
-        # before focused implementation work can be published.
+        # Direct-main campaigns use their configured shared CI gate in
+        # validate(), not a separate historical Clippy inventory.
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
             inventory "$work" "$revision" "$state/build/validator"
             compare_inventory "$tip" "$revision"
         fi
         git_work diff --no-color -U0 "$tip" "$revision" >"$state/logs/$revision.patch"
-        validate "$revision"
+        validate "$revision" "$tip"
         # The sole validator is the only campaign writer. Never force-push.
         if ! git_work push origin "$revision:refs/heads/$target"; then
             if [[ "$(remote_tip)" != "$tip" ]]; then
