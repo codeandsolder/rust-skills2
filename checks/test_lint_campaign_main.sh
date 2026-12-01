@@ -52,6 +52,27 @@ manifest=$(git -C "$repo" show "$archive:checkpoints.tsv")
 [[ $'\n'"$manifest"$'\n' == *$'\t'"$arch"$'\n'* ]]
 run gc
 [[ $(git -C "$repo" rev-parse origin/archive/campaign-checkpoints) == "$archive" ]]
+# An expired linked worktree can have a dangling symbolic HEAD after
+# an out-of-band branch deletion. Clean archived worktrees are removable;
+# dirty or unarchived worktrees must survive without blocking later sweeps.
+mkdir -p "$state/expired"
+unique=$(printf 'unarchived checkpoint\n' | git -C "$repo" commit-tree "$base^{tree}" -p "$base")
+for scenario in clean dirty unarchived; do
+    dangling="lint-campaign/${id:0:12}/dangling-$scenario"
+    path="$tmp/worktrees/dangling-$scenario"
+    revision=$sha
+    if [[ "$scenario" == unarchived ]]; then revision=$unique; fi
+    git -C "$repo" worktree add -q -b "$dangling" "$path" "$revision"
+    if [[ "$scenario" == dirty ]]; then printf 'uncommitted\n' >> "$path/README.md"; fi
+    git -C "$repo" update-ref -d "refs/heads/$dangling" "$revision"
+    jq -n --arg branch "$dangling" --arg worktree "$path" '{branch:$branch,worktree:$worktree}' > "$state/expired/dangling-$scenario.json"
+done
+run gc
+[[ ! -e "$tmp/worktrees/dangling-clean" ]]
+[[ -d "$tmp/worktrees/dangling-dirty" && -d "$tmp/worktrees/dangling-unarchived" ]]
+[[ $(git -C "$repo" rev-parse origin/archive/campaign-checkpoints) == "$archive" ]]
+! git -C "$repo" show-ref --verify --quiet "refs/heads/lint-campaign/${id:0:12}/dangling-dirty"
+! git -C "$repo" show-ref --verify --quiet "refs/heads/lint-campaign/${id:0:12}/dangling-unarchived"
 # A direct-main issue must pass both its repository-wide gate and focused
 # evidence. Failure of either must retain the submission.
 # Collection must also run before a busy queue's next validation, not
