@@ -137,7 +137,7 @@ for kind in source-quality clone-regression quarantine strict-rust rust-sccache;
                     [[ -x "$binary" ]]
                     DEPENDENCY_DIRECTORIES="$(jq -cn --arg d "$directory" '[$d]')" \
                         DEPENDENCY_ANOINT_BINARY="$binary" node "$dep/run.mjs"
-                ) || exit
+                )
                 RUST_SKILLS2_WORKING_DIRECTORY="$directory" RUST_SKILLS2_CARGO_ARGS="$args" \
                     RUST_SKILLS2_ALLOW_TEST_PANICS="$panics" bash "$gate/scripts/strict_clippy.sh" --toolchain "$actual"
                 ;;
