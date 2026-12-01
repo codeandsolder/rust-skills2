@@ -11,9 +11,14 @@ expire_claim() {
     work=$(jq -er .worktree "$record")
     if [[ -d "$work" ]]; then
         gitdir=$(git -C "$work" rev-parse --absolute-git-dir) || return 0
-        # Include ctime: editors may preserve mtime; directory changes capture
-        # deletions. Linked-worktree metadata captures commits and index edits.
-        recent=$(find "$work" "$gitdir" \( -newermt "@$cutoff" -o -newerct "@$cutoff" \) -printf 1 -quit) || return 0
+        # Include ctime: editors may preserve mtime; source directories
+        # capture deletions. A transient Git lock can change a metadata
+        # directory without editing source, index, HEAD or reflogs. Only
+        # actual metadata entries (including active lock files) count there.
+        recent=$(find "$work" \( -newermt "@$cutoff" -o -newerct "@$cutoff" \) -printf 1 -quit) || return 0
+        if [[ -z "$recent" ]]; then
+            recent=$(find "$gitdir" ! -type d \( -newermt "@$cutoff" -o -newerct "@$cutoff" \) -printf 1 -quit) || return 0
+        fi
         [[ -z "$recent" ]] || return 0
     fi
     owner=$(jq -er .worker "$record")
