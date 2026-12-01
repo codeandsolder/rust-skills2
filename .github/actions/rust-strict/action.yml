@@ -11,7 +11,7 @@ inputs:
     required: false
     default: "--locked --workspace --all-targets"
   allow-test-panics:
-    description: Default test/bench panic ergonomics for selected packages; package/workspace metadata may override it while production stays strict.
+    description: Default native test panic ergonomics; selected packages must agree on one effective policy. All other lints stay strict.
     required: false
     default: "false"
   rust-toolchain:

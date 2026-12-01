@@ -8,7 +8,7 @@ pub const fn value() -> u8 {
 mod tests {
     #[test]
     fn strict_member_must_not_unwrap() {
-        let value = Some(1_u8);
+        let value = "1".parse::<u8>();
         assert_eq!(value.unwrap(), 1);
     }
 }
