@@ -34,6 +34,7 @@ bash "$SKILLS/checks/test_lint_campaign_issue_status.sh"
 bash "$SKILLS/checks/test_lint_campaign_priority.sh"
 bash "$SKILLS/checks/test_lint_campaign_coordinator.sh"
 bash "$SKILLS/checks/test_lint_campaign_main.sh"
+bash "$SKILLS/checks/test_lint_campaign_batch.sh"
 export RUST_SKILLS2_ALLOW_TEST_PANICS=true
 # Deliberately supply an undersized inherited value: the campaign must clamp it.
 export CARGO_BUILD_JOBS=1
