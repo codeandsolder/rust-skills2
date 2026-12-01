@@ -176,5 +176,85 @@ run drain
 [[ $(status 13) == failed && $(status 14) == failed && $(gate_count) == 13 ]]
 [[ $(git --git-dir="$tmp/origin.git" rev-parse main) == "$tip" ]]
 [[ ! -d "$state/build/validator" ]]
-printf 'Batched campaign validation, failure isolation and journal recovery passed.\n'
+# An invalid member scope cannot be rescued by successful neighbours.
+rm "$tmp/block-shared"
+git -C "$repo" fetch -q origin main
+git -C "$repo" reset -q --hard origin/main
+for name in scoped neighbour gated independent prerequisite moved-one moved-two; do
+    printf 'initial\n' >"$repo/$name.md"
+done
+git -C "$repo" add .
+git -C "$repo" commit -qm 'additional fixture paths'
+git -C "$repo" push -q origin main
+jq '. + ([
+  {id:"15",paths:["scoped.md"]},{id:"16",paths:["neighbour.md"]},
+  {id:"17",paths:["gated.md"]},{id:"18",paths:["independent.md"]},
+  {id:"19",paths:["prerequisite.md"]},{id:"20",paths:["moved-one.md"]},
+  {id:"21",paths:["moved-two.md"]}
+] | map(.+{title:("Issue "+.id),depends:[]}))' "$tmp/issues.json" >"$tmp/extended.json"
+run amend-issues "$tmp/extended.json"
+claim_edit 15 scoped.md outside
+claim_edit 16 neighbour.md good
+submit 15 'true'
+submit 16 'true'
+record="$state/queue/000000015.json"
+jq '.files=["first.md"]' "$record" >"$record.tmp"
+mv "$record.tmp" "$record"
+run drain
+[[ $(status 15) == failed && $(status 16) == published && $(gate_count) == 14 ]]
+[[ $(git --git-dir="$tmp/origin.git" show main:scoped.md) == initial ]]
 
+# A registry change during a combined focused gate prevents the whole
+# candidate publishing. The still-eligible neighbour may then run alone.
+registry="$tmp/coordinator.json"
+jq -n --arg state "$state" '{repositories:{batch:{state:$state}},external_gates:[]}' >"$registry"
+run coordinate "$registry"
+cat >"$tmp/add-gate.sh" <<'GATE'
+#!/usr/bin/env bash
+set -euo pipefail
+registry=$1
+exec 9>"$(dirname "$registry")/registry.lock"
+flock -x 9
+jq '.external_gates=[{issue:"batch#17",requires:["batch#19"]}]' "$registry" >"$registry.tmp"
+mv "$registry.tmp" "$registry"
+GATE
+claim_edit 17 gated.md gated
+claim_edit 18 independent.md independent
+submit 17 "bash '$tmp/add-gate.sh' '$registry'"
+submit 18 'true'
+run drain
+[[ $(status 17) == pending && $(status 18) == published && $(gate_count) == 16 ]]
+[[ $(git --git-dir="$tmp/origin.git" show main:gated.md) == initial ]]
+run queue-plan | jq -e 'any(.jobs[]; .reference=="batch#17" and .waiting_for==["batch#19"])' >/dev/null
+claim_edit 19 prerequisite.md prerequisite
+submit 19 'true'
+run drain
+[[ $(status 17) == published && $(status 19) == published && $(gate_count) == 18 ]]
+
+# A moved target during successful shared/focused checks is not a source
+# failure. Revalidate the combined tree on the new baseline.
+git clone -q "$tmp/origin.git" "$tmp/external"
+git -C "$tmp/external" config user.name 'External writer'
+git -C "$tmp/external" config user.email 'external@example.invalid'
+cat >"$tmp/advance.sh" <<'ADVANCE'
+#!/usr/bin/env bash
+set -euo pipefail
+root=$1
+if [[ ! -e "$root/advanced" ]]; then
+    printf 'external advance\n' >"$root/external/external.md"
+    git -C "$root/external" add external.md
+    git -C "$root/external" commit -qm external
+    git -C "$root/external" push -q origin main
+    touch "$root/advanced"
+fi
+ADVANCE
+claim_edit 20 moved-one.md one
+claim_edit 21 moved-two.md two
+submit 20 "bash '$tmp/advance.sh' '$tmp'"
+submit 21 'true'
+run drain
+[[ $(status 20) == published && $(status 21) == published && $(gate_count) == 20 ]]
+[[ $(accepted 20) == "$(accepted 21)" ]]
+[[ $(git --git-dir="$tmp/origin.git" show main:external.md) == 'external advance' ]]
+[[ ! -d "$state/build/validator" ]]
+printf 'Batched campaign validation, failure isolation and journal recovery passed.\n'
