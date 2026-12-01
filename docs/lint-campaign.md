@@ -147,7 +147,8 @@ The registry has this shape (other coordinator metadata is allowed):
   },
   "external_gates": [
     {"issue": "consumer#23", "requires": ["producer#17"]}
-  ]
+  ],
+  "validation_priority": ["producer#17"]
 }
 ```
 
@@ -173,7 +174,18 @@ The queue plan shows each pending, running, staging or failed job, its exact
 missing prerequisites and its number of distinct unfinished transitive
 dependants across all registered repositories. Each repository retains its
 own serial validator. Eligible interrupted jobs are retried first; other
-eligible jobs rank by impact, then FIFO. Unknown references or unavailable
+eligible jobs rank by explicit coordinator priority, impact, then FIFO.
+The optional ordered `validation_priority` list names distinct known issue
+references, for example a validation-infrastructure improvement whose value
+is not reflected by the numerical dependency graph. A pending job receives
+the first matching priority if it is that unfinished issue or one of its
+actual unfinished transitive prerequisites. The plan reports the one-based
+rank and nominated target in `validation_priority` (null when unranked).
+Priority never creates dependency edges, admits a blocked job, revokes a
+publication, interrupts a running validation, or changes the shared/focused
+gates. Published nominations no longer affect ordering. Edit the registry
+under its normal exclusive lock; leave the list empty or omit it when no
+explicit acceleration is needed. Unknown references or unavailable
 state fail closed. Unresolved dependency cycles and their blocked descendants
 are listed separately; unrelated eligible jobs still run. Historical published
 receipts satisfy prerequisites even if later coordination links make their
