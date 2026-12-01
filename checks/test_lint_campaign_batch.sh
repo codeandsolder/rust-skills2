@@ -62,7 +62,7 @@ jq -cn --arg base "$1" --arg head "$head" --arg branch "$2" \
 GATE
 (cd "$repo"; bash "$tool" init-issues "$state" main "$tmp/worktrees" "$tmp/issues.json" \
     "bash '$tmp/shared.sh' \"\$1\" \"\$2\" \"\$3\"")
-run() { bash "$tool" "$1" "$state" "${:2}"; }
+run() { bash "$tool" "$1" "$state" "${@:2}"; }
 claim_edit() {
     local issue=$1 file=$2 text=$3
     run claim-issue "w$issue" "$issue" >/dev/null
