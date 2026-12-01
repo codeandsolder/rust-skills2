@@ -39,7 +39,10 @@ init runs inside the target Git repository. All workers use the same local
 Git common directory and STATE. Remote is origin; TARGET is an existing
 branch, including the default branch. Require the managed RUSTC_WRAPPER.
 The shared smoke command is mandatory before every publication and receives
-the actual target baseline SHA and target branch as arguments $1 and $2.
+the actual target baseline SHA, target branch, and new native-context receipt
+path as arguments $1, $2, and $3. Shared provider smoke must emit that receipt;
+custom smoke without a native provider leaves the focused build configuration
+unchanged. Focused checks always run separately after successful shared smoke.
 LINT_CAMPAIGN_NIGHTLY (default nightly) is fixed at init, including the
 actual rustc version. Use nightly for every campaign build and test.
 Set LINT_CAMPAIGN_RUSTUP_HOME to an isolated Rustup home to persist the
@@ -294,14 +297,29 @@ validate() {
     (
         cd "$work" || exit
         configure_campaign_build "$dir"
-        local started=$SECONDS
+        local started=$SECONDS context_dir context
+        context_dir=$(mktemp -d "$dir/native-context.XXXXXXXX") || exit
+        context="$context_dir/receipt.json"
+        trap 'rm -rf -- "$context_dir"' EXIT
         # Publication validates the merged candidate, not merely the worker's
         # branch. Every campaign runs its configured shared gate. Pass the
         # actual comparison baseline and target branch (including fast-forward batches).
         printf 'Shared smoke command: %s\n' "$smoke"
         started=$SECONDS
-        bash -euo pipefail -c "$smoke" campaign-ci "$baseline" "$target" || exit
+        bash -euo pipefail -c "$smoke" campaign-ci "$baseline" "$target" "$context" || exit
         printf 'Timing: shared smoke %ss\n' "$((SECONDS-started))"
+        if [[ -e "$context" || -L "$context" ]]; then
+            [[ -f "$context" && ! -L "$context" ]] || die "invalid native build receipt"
+            jq -e --arg base "$baseline" --arg head "$revision" --arg branch "$target" \
+                --arg compiler "$nightly" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" '
+                .base==$base and .head==$head and .branch==$branch and
+                .compiler==$compiler and .target_dir==$target and .build_dir==$build and
+                (.rustflags|type)=="string"
+            ' "$context" >/dev/null || die "native build receipt does not match validation transaction"
+            RUSTFLAGS=$(jq -er .rustflags "$context") || exit
+            export RUSTFLAGS
+            printf 'Focused native compiler flags: %s\n' "$RUSTFLAGS"
+        fi
         printf 'Worker focused command: %s\n' "$focused"
         started=$SECONDS
         bash -euo pipefail -c "$focused" || exit

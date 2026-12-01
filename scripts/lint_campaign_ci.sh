@@ -2,7 +2,7 @@
 # Campaign transport only. The shared provider owns local CI planning,
 # contract resolution, execution adapters and evidence verification.
 set -euo pipefail
-[[ $# == 4 ]] || { echo "usage: $0 BASE_SHA TARGET_BRANCH RUST_SKILLS2_REPO CI_WORKFLOWS_REPO" >&2; exit 2; }
+[[ $# == 5 ]] || { echo "usage: $0 BASE_SHA TARGET_BRANCH RUST_SKILLS2_REPO CI_WORKFLOWS_REPO NATIVE_CONTEXT" >&2; exit 2; }
 base=$1
 branch=$2
 skills_repo=$(realpath "$3")
@@ -17,4 +17,4 @@ if ! git -C "$shared_repo" cat-file -e "$provider_revision^{commit}" 2>/dev/null
 fi
 git -C "$shared_repo" archive "$provider_revision" | tar -xf - -C "$scratch"
 bash "$scratch/scripts/local-ci.sh" "$base" "$branch" "$skills_repo" "$shared_repo" \
-    source-quality clone-regression quarantine strict-rust rust-sccache
+    --native-context "$5" source-quality clone-regression quarantine strict-rust rust-sccache

@@ -16,9 +16,23 @@ git -C "$repo" add README.md
 git -C "$repo" commit -qm initial
 git -C "$repo" push -q origin campaign
 printf '[{"id":"1","title":"Test","depends":[],"paths":["README.md"]}]\n' > "$tmp/issues.json"
-# The gate checks the real merged candidate and receives its exact baseline.
+# A custom smoke fixture emulates the provider's successful receipt. Verify
+# the exact merged candidate and ensure focused tests inherit its flags.
+cat >"$tmp/shared-gate.sh" <<'GATE'
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(dirname -- "$0")
+[[ "$1" == "$(git rev-parse HEAD^1)" && "$2" == main && -f README.md && ! -f "$here/block-shared" ]]
+head=$(git rev-parse HEAD)
+if [[ -f "$here/bad-context" ]]; then head=$1; fi
+jq -cn --arg base "$1" --arg head "$head" --arg branch "$2" \
+    --arg compiler "$RUSTUP_TOOLCHAIN" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" '
+    {base:$base,head:$head,branch:$branch,compiler:$compiler,
+     rustflags:"-C target-cpu=x86-64-v2",target_dir:$target,build_dir:$build}
+' >"$3"
+GATE
 (cd "$repo"; bash "$tool" init-issues "$state" campaign "$tmp/worktrees" "$tmp/issues.json" \
-    "test \"\$1\" = \"\$(git rev-parse HEAD^1)\" && test \"\$2\" = main && test -f README.md && test ! -f '$tmp/block-shared'")
+    "bash '$tmp/shared-gate.sh' \"\$1\" \"\$2\" \"\$3\"")
 run() { bash "$tool" "$1" "$state" "${@:2}"; }
 id=$(jq -er .id "$state/config.json")
 old_registry=$(jq -er .registry "$state/config.json")
@@ -80,7 +94,7 @@ run gc
 busy="lint-campaign/${id:0:12}/busy-abandoned"
 git -C "$repo" push -q origin "$sha:refs/heads/$busy"
 rm -f -- "$state/lifecycle-last"
-run publish active "test -z \"\$(git ls-remote --heads origin refs/heads/$busy)\" && touch \"$tmp/collected-before-validation\"; false"
+run publish active "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test -z \"\$(git ls-remote --heads origin refs/heads/$busy)\" && touch \"$tmp/collected-before-validation\"; false"
 run drain
 [[ -f "$tmp/collected-before-validation" ]]
 [[ $(jq -er .status "$state/queue/000000001.json") == failed ]]
@@ -93,7 +107,15 @@ run drain
 [[ $(git -C "$repo" show origin/main:README.md) == initial ]]
 rm "$tmp/block-shared"
 run recover 000000002 active
-run publish active 'test -f README.md'
+touch "$tmp/bad-context"
+run publish active "touch '$tmp/unqualified-focused'"
+run drain
+[[ $(jq -er .status "$state/queue/000000003.json") == failed ]]
+[[ ! -e "$tmp/unqualified-focused" ]]
+[[ $(git -C "$repo" show origin/main:README.md) == initial ]]
+rm "$tmp/bad-context"
+run recover 000000003 active
+run publish active 'test "$RUSTFLAGS" = "-C target-cpu=x86-64-v2" && test -f README.md'
 # Simulate an out-of-band invalid manifest: preserve the pending queue and
 # report failure from a one-shot drain. A serving validator must retry.
 cp "$state/issues.json" "$tmp/valid-manifest.json"
@@ -103,7 +125,7 @@ if run drain > "$tmp/drain.log" 2>&1; then
     echo 'invalid manifest unexpectedly drained' >&2; exit 1
 fi
 grep -q 'cannot schedule validation' "$tmp/drain.log"
-[[ $(jq -er .status "$state/queue/000000003.json") == pending ]]
+[[ $(jq -er .status "$state/queue/000000004.json") == pending ]]
 mkdir "$tmp/caller"
 (cd "$tmp/caller"; run serve) > "$tmp/serve.log" 2>&1 &
 server=$!
@@ -117,14 +139,14 @@ grep -q 'cannot schedule validation' "$tmp/serve.log"
 rmdir "$tmp/caller"
 mv "$tmp/valid-manifest.json" "$state/issues.json"
 for _ in {1..200}; do
-    if [[ $(jq -er .status "$state/queue/000000003.json") == published ]]; then break; fi
+    if [[ $(jq -er .status "$state/queue/000000004.json") == published ]]; then break; fi
     kill -0 "$server"
     sleep 0.1
 done
 touch "$state/migrating"
 wait "$server"
 trap 'rm -rf -- "$tmp"' EXIT
-[[ $(jq -er .status "$state/queue/000000003.json") == published ]]
+[[ $(jq -er .status "$state/queue/000000004.json") == published ]]
 ! grep -q 'error retrieving current directory' "$tmp/serve.log"
 [[ $(git -C "$repo" show origin/main:README.md) == $'initial\nworker change' ]]
 # The accepted task intentionally had no GitHub closure URL. An explicit
@@ -149,6 +171,6 @@ for change in 'del(.[0].url)' '.[0].url="https://github.com/example/campaign/iss
     jq "$change" "$state/issues.json" > "$tmp/invalid.json"
     if run amend-issues "$tmp/invalid.json"; then echo 'existing closure URL changed' >&2; exit 1; fi
 done
-[[ $(jq -er .status "$state/queue/000000003.json") == published ]]
+[[ $(jq -er .status "$state/queue/000000004.json") == published ]]
 git -C "$repo" remote set-url origin "$tmp/origin.git"
 printf 'Direct-main campaign lifecycle passed\n'
