@@ -110,6 +110,61 @@ job 000000001 1 pending
 job 000000002 2 pending
 state=$producer
 expect 000000002
+# Explicitly prefer an infrastructure improvement (zero graph impact) while
+# keeping the true transitive prerequisites of the second nomination ranked.
+set_priorities() {
+    jq --argjson priorities "$1" '.validation_priority=$priorities' "$registry" > "$registry.tmp"
+    mv "$registry.tmp" "$registry"
+}
+set_priorities '["producer#2","consumer#4"]'
+expect 000000001
+queue_plan | jq -e '
+    (.jobs[] | select(.reference=="producer#2") |
+        .impact==0 and .validation_priority=={rank:1,target:"producer#2"}) and
+    (.jobs[] | select(.reference=="producer#1") |
+        .impact==8 and .validation_priority=={rank:2,target:"consumer#4"}) and
+    (.jobs[] | select(.reference=="producer#3") |
+        .validation_priority==null and .waiting_for==["producer#1"]) and
+    (.jobs[] | select(.reference=="consumer#1") |
+        .validation_priority=={rank:2,target:"consumer#4"} and .waiting_for==["producer#1"])
+' >/dev/null
+[[ "$(next_validation_jobs)" == $'000000001\n000000002' ]]
+# Interrupted eligible validation takes precedence even over a nomination.
+job 000000002 1 running
+expect 000000002
+[[ "$(next_validation_jobs)" == 000000002 ]]
+job 000000002 1 pending
+# Order is explicit, not derived from count or age. Priorities inherited
+# across a diamond use the earliest target once, not the number of paths.
+set_priorities '["release#1","producer#2","consumer#4"]'
+expect 000000002
+queue_plan | jq -e '
+    (.jobs[] | select(.reference=="producer#1") |
+        .validation_priority=={rank:1,target:"release#1"}) and
+    (.jobs[] | select(.reference=="producer#2") |
+        .validation_priority=={rank:2,target:"producer#2"})
+' >/dev/null
+# A blocked nominated job remains blocked, even if marked running. Its
+# genuinely eligible prerequisites are preferred in their own campaign.
+state=$consumer
+expect 000000002
+state=$release
+expect 000000002
+# Once the nominated target is accepted, priority ceases even on a prior
+# failed receipt or a newly added historical edge; normal impact wins.
+state=$producer
+set_priorities '["producer#2"]'
+job 000000001 2 published
+job 000000005 2 failed
+expect 000000002
+queue_plan | jq -e 'all(.jobs[]; .validation_priority == null)' >/dev/null
+rm "$state/queue/000000005.json"
+job 000000001 2 pending
+# Nominating an unresolved cycle cannot make either member runnable.
+set_priorities '["producer#6"]'
+expect 000000002
+set_priorities '[]'
+expect 000000002
 queue_plan | jq -e '
   .cycle_blocked == ["consumer#6","consumer#7","producer#6"] and
   (.jobs[] | select(.reference=="producer#1") | .impact == 8) and
@@ -153,6 +208,13 @@ for bad in \
     '.external_gates += [{issue:"unknown#1",requires:[]}]' \
     '.external_gates += [{issue:"consumer#1",requires:["producer#999"]}]' \
     '.external_gates += [{issue:"consumer#1",requires:"producer#1"}]' \
+    '.validation_priority = ["producer#999"]' \
+    '.validation_priority = ["producer#1","producer#1"]' \
+    '.validation_priority = ["invalid"]' \
+    '.validation_priority = [1]' \
+    '.validation_priority = "producer#1"' \
+    '.validation_priority = null' \
+    '.validation_priority = false' \
     '.repositories.release.state = .repositories.producer.state' \
     '.repositories.release.state = "/nonexistent-campaign-state"'; do
     jq "$bad" "$root/valid-registry" > "$registry"

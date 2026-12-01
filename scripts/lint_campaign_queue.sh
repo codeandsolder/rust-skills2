@@ -35,13 +35,13 @@ queue_snapshot() {
 # document; never acquire its lock while the caller holds claims.lock.
 # Publication rechecks under the registry lock after the expensive gate.
 queue_plan() {
-    local coordinator specification current gates entry name directory entries
+    local coordinator specification current gates priorities entry name directory entries
     if (($#)); then coordinator=$1
     else coordinator=$(configured_coordinator) || return 1
     fi
     if [[ -z "$coordinator" ]]; then
         queue_snapshot local "$state" |
-            jq -s --arg current local --argjson gates '[]' -f "$SKILLS/scripts/lint_campaign_plan.jq"
+            jq -s --arg current local --argjson gates '[]' --argjson priorities '[]' -f "$SKILLS/scripts/lint_campaign_plan.jq"
         return
     fi
     specification=$(jq -ce '
@@ -53,6 +53,9 @@ queue_plan() {
             and ([.repositories[].state] | length == (unique | length))
             and (.external_gates | type == "array" and all(.[];
                 (.issue | reference) and (.requires | type == "array" and all(.[]; reference))))
+            and ((if has("validation_priority") then .validation_priority else [] end)
+                | type == "array" and all(.[]; reference)
+                    and (length == (unique | length)))
         then . else error("invalid campaign coordinator registry") end' "$coordinator") || return 1
     current=$(jq -er --arg state "$state" '
         .repositories | to_entries[] | select(.value.state == $state) | .key' <<<"$specification") || {
@@ -60,6 +63,7 @@ queue_plan() {
         return 1
     }
     gates=$(jq -c '.external_gates' <<<"$specification") || return 1
+    priorities=$(jq -c '.validation_priority // []' <<<"$specification") || return 1
     entries=$(jq -c '.repositories | to_entries[]' <<<"$specification") || return 1
     (
         while IFS= read -r entry; do
@@ -67,12 +71,12 @@ queue_plan() {
             directory=$(jq -er .value.state <<<"$entry") || exit 1
             queue_snapshot "$name" "$directory" || exit 1
         done <<<"$entries"
-    ) | jq -s --arg current "$current" --argjson gates "$gates" -f "$SKILLS/scripts/lint_campaign_plan.jq"
+    ) | jq -s --arg current "$current" --argjson gates "$gates" --argjson priorities "$priorities" -f "$SKILLS/scripts/lint_campaign_plan.jq"
 }
 
 # Caller holds claims.lock. Retry an eligible interrupted running job first.
-# Pending issue jobs are ranked by unique unfinished transitive dependants,
-# including other registered repositories; lint-only campaigns remain FIFO.
+# Pending issue jobs respect explicit coordinator priorities and then unique
+# unfinished transitive dependants across campaigns; lint-only remains FIFO.
 next_validation_job() {
     if [[ ! -f "$state/issues.json" ]]; then
         queue_records | jq -r '

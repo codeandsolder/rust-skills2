@@ -31,6 +31,10 @@ def cycle_blocked:
     error("unknown campaign prerequisite: " +
         ([$graph[] | .[] | select($graph[.] == null)] | unique | join(", ")))
   else . end
+| if any($priorities[]; $graph[.] == null) then
+    error("unknown validation priority: " +
+        ([$priorities[] | select($graph[.] == null)] | join(", ")))
+  else . end
 | [.[] as $campaign | $campaign.queue[] |
     . + {campaign: $campaign.name, reference: reference($campaign.name; .issue)}] as $receipts
 | if any($receipts[]; $graph[.reference] == null) then
@@ -45,10 +49,19 @@ def cycle_blocked:
 | ($remaining | cycle_blocked) as $cycles
 | ([$receipts[] | select(.status != "published")
     | .reference as $key
+    | descendants($reverse; $key) as $dependants
+    | (first($priorities | to_entries[]
+        | .value as $target
+        | select(($done | index($target)) == null and
+            ($target == $key or ($dependants | index($target)) != null))
+        | {rank: (.key + 1), target: .value}) // null) as $priority
     | . + {waiting_for: ($graph[$key] - $done),
-           impact: (descendants($reverse; $key) | length),
+           impact: ($dependants | length),
+           validation_priority: $priority,
            cycle_blocked: ($cycles | index($key) != null)}]
-    | sort_by((.waiting_for != []), (.status != "running"), -.impact, .campaign, .job)) as $jobs
+    | sort_by((.waiting_for != []), (.status != "running"),
+              (.validation_priority == null), .validation_priority.rank,
+              -.impact, .campaign, .job)) as $jobs
 | {campaign: $current,
    cycle_blocked: $cycles,
    historical_unmet: [$done[] as $key | select(($graph[$key] - $done) != [])
