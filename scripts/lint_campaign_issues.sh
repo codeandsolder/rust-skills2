@@ -37,19 +37,26 @@ issue_status() {
         --slurpfile raw_tracked <(git_repo ls-tree -r --name-only -z "$tip" |
             jq -Rs 'split("\u0000") | map(select(length>0))') \
         --slurpfile raw_claims <(issue_claims) --slurpfile raw_queue <(queue_records) '
-      def scope($task; $tracked):
+      # Directory prefixes repeat across broad scopes. Expand each once,
+      # then retain the sorted, deduplicated path union for every task.
+      def prefix_scopes($tasks; $tracked):
+        [$tasks[].paths[] | select(endswith("/"))] | unique |
+        map(. as $prefix | {key:$prefix,
+          value:[$tracked[] | select(startswith($prefix))]}) | from_entries;
+      def scope($task; $prefixes):
         [$task.paths[] as $path |
-          if ($path | endswith("/"))
-          then $tracked[] | select(startswith($path))
-          else $path end] | unique;
+          if ($path | endswith("/")) then $prefixes[$path][] else $path end] | unique;
       $raw_tracked[0] as $tracked | $raw_claims[0] as $claims | $raw_queue[0] as $queue |
       [$queue[] | select(.status=="published") | .issue] as $done |
       ($claims + [$queue[] | select(.status=="staging" or .status=="pending" or .status=="running" or .status=="failed")]) as $busy |
-      [$busy[].files[]] as $occupied |
+      # Duplicate reservations are common. Index exact filenames once
+      # rather than scanning the entire occupied array for each task file.
+      (reduce $busy[].files[] as $file ({}; .[$file] = true)) as $occupied |
+      prefix_scopes($tasks[0]; $tracked) as $prefixes |
       $tasks[0] | map(
-        . as $task | scope($task; $tracked) as $files |
+        . as $task | scope($task; $prefixes) as $files |
         ($task.depends - $done) as $missing |
-        [$files[] | select(. as $f | $occupied | index($f))] as $conflicts |
+        [$files[] | select(. as $f | $occupied | has($f))] as $conflicts |
         [$busy[] | select(.issue==$task.id)] as $own |
         . + {files:$files,waiting_for:$missing,conflicts:$conflicts,
              status:(if ($done|index($task.id)) != null then "published"
