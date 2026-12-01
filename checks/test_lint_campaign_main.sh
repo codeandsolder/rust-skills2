@@ -16,7 +16,9 @@ git -C "$repo" add README.md
 git -C "$repo" commit -qm initial
 git -C "$repo" push -q origin campaign
 printf '[{"id":"1","title":"Test","depends":[],"paths":["README.md"]}]\n' > "$tmp/issues.json"
-(cd "$repo"; bash "$tool" init-issues "$state" campaign "$tmp/worktrees" "$tmp/issues.json")
+# The gate checks the real merged candidate and receives its exact baseline.
+(cd "$repo"; bash "$tool" init-issues "$state" campaign "$tmp/worktrees" "$tmp/issues.json" \
+    "test \"\$1\" = \"\$(git rev-parse HEAD^1)\" && test -f README.md && test ! -f '$tmp/block-shared'")
 run() { bash "$tool" "$1" "$state" "${@:2}"; }
 id=$(jq -er .id "$state/config.json")
 old_registry=$(jq -er .registry "$state/config.json")
@@ -50,9 +52,8 @@ manifest=$(git -C "$repo" show "$archive:checkpoints.tsv")
 [[ $'\n'"$manifest"$'\n' == *$'\t'"$arch"$'\n'* ]]
 run gc
 [[ $(git -C "$repo" rev-parse origin/archive/campaign-checkpoints) == "$archive" ]]
-# A direct-main issue can be published with focused evidence even if the
-# project has no Rust workspace at all; the canonical hosted gate owns global
-# policy. A failed focused command must still retain the submission.
+# A direct-main issue must pass both its repository-wide gate and focused
+# evidence. Failure of either must retain the submission.
 # Collection must also run before a busy queue's next validation, not
 # only after the queue is empty. The running submission stays protected.
 busy="lint-campaign/${id:0:12}/busy-abandoned"
@@ -64,6 +65,13 @@ run drain
 [[ $(jq -er .status "$state/queue/000000001.json") == failed ]]
 [[ -n $(git -C "$repo" ls-remote --heads origin "refs/heads/$active") ]]
 run recover 000000001 active
+touch "$tmp/block-shared"
+run publish active 'test -f README.md'
+run drain
+[[ $(jq -er .status "$state/queue/000000002.json") == failed ]]
+[[ $(git -C "$repo" show origin/main:README.md) == initial ]]
+rm "$tmp/block-shared"
+run recover 000000002 active
 run publish active 'test -f README.md'
 # Simulate an out-of-band invalid manifest: preserve the pending queue and
 # report failure from a one-shot drain. A serving validator must retry.
@@ -74,7 +82,7 @@ if run drain > "$tmp/drain.log" 2>&1; then
     echo 'invalid manifest unexpectedly drained' >&2; exit 1
 fi
 grep -q 'cannot schedule validation' "$tmp/drain.log"
-[[ $(jq -er .status "$state/queue/000000002.json") == pending ]]
+[[ $(jq -er .status "$state/queue/000000003.json") == pending ]]
 mkdir "$tmp/caller"
 (cd "$tmp/caller"; run serve) > "$tmp/serve.log" 2>&1 &
 server=$!
@@ -88,14 +96,14 @@ grep -q 'cannot schedule validation' "$tmp/serve.log"
 rmdir "$tmp/caller"
 mv "$tmp/valid-manifest.json" "$state/issues.json"
 for _ in {1..200}; do
-    if [[ $(jq -er .status "$state/queue/000000002.json") == published ]]; then break; fi
+    if [[ $(jq -er .status "$state/queue/000000003.json") == published ]]; then break; fi
     kill -0 "$server"
     sleep 0.1
 done
 touch "$state/migrating"
 wait "$server"
 trap 'rm -rf -- "$tmp"' EXIT
-[[ $(jq -er .status "$state/queue/000000002.json") == published ]]
+[[ $(jq -er .status "$state/queue/000000003.json") == published ]]
 ! grep -q 'error retrieving current directory' "$tmp/serve.log"
 [[ $(git -C "$repo" show origin/main:README.md) == $'initial\nworker change' ]]
 # The accepted task intentionally had no GitHub closure URL. An explicit
@@ -120,6 +128,6 @@ for change in 'del(.[0].url)' '.[0].url="https://github.com/example/campaign/iss
     jq "$change" "$state/issues.json" > "$tmp/invalid.json"
     if run amend-issues "$tmp/invalid.json"; then echo 'existing closure URL changed' >&2; exit 1; fi
 done
-[[ $(jq -er .status "$state/queue/000000002.json") == published ]]
+[[ $(jq -er .status "$state/queue/000000003.json") == published ]]
 git -C "$repo" remote set-url origin "$tmp/origin.git"
 printf 'Direct-main campaign lifecycle passed\n'
