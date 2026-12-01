@@ -89,8 +89,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+        # These checks validate OS portability, not CPU-specific execution.
+        # Preserve the required OS check names while using the Intel pool.
+        include:
+          - os: macos-15
+            runner: macos-15-intel
+          - os: windows-2025
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
