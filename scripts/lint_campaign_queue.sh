@@ -3,11 +3,9 @@
 # These functions are sourced by lint_campaign.sh; its shared state is initialized there.
 # shellcheck disable=SC2154
 queue_records() {
-    local directory=${1:-$state}
     local -a records
-    [[ -d "$directory/queue" ]] || { printf 'Missing queue: %s\n' "$directory" >&2; return 1; }
     shopt -s nullglob
-    records=("$directory/queue/"*.json)
+    records=("$state/queue/"*.json)
     if (("${#records[@]}")); then jq -s '.' "${records[@]}"; else printf '[]\n'; fi
 }
 
@@ -20,11 +18,17 @@ configured_coordinator() {
 
 queue_snapshot() {
     local name=$1 directory=$2
-    queue_records "$directory" | jq -c --arg name "$name" --slurpfile tasks "$directory/issues.json" '
+    local -a records
+    [[ -d "$directory/queue" ]] || { printf 'Missing queue: %s\n' "$directory" >&2; return 1; }
+    shopt -s nullglob
+    records=("$directory/queue/"*.json)
+    # Discard full claim/file scopes before serializing cross-campaign
+    # receipts. An empty queue is an empty slurp, never interactive stdin.
+    jq -cs --arg name "$name" --slurpfile tasks "$directory/issues.json" '
         {name: $name, tasks: $tasks[0],
          queue: [ .[] | select(.status == "pending" or .status == "running"
              or .status == "staging" or .status == "failed" or .status == "published")
-             | {job, issue, status} ]}'
+             | {job, issue, status} ]}' "${records[@]}" </dev/null
 }
 
 # Read each atomic manifest and receipt once. The registry is read as one
