@@ -70,4 +70,31 @@ unlock_claims
 [[ -f "$state/expired/two-1.json" ]]
 [[ "$(jq -r .status "$state/queue/000000001.json")" == failed ]]
 [[ "$(jq -r .status "$state/queue/000000002.json")" == pending ]]
+# A read-only Git inspection may create/remove a transient lock and change
+# only the linked metadata directory timestamp. Do not perpetuate an idle
+# claim for that; meaningful metadata entries still renew eligibility.
+make_claim three
+gitdir=$(git -C "$workroot/three" rev-parse --absolute-git-dir)
+touch -d "@$((now + 600))" "$gitdir"
+lock_claims
+expire_claims "$((now + 1200))"
+unlock_claims
+[[ ! -e "$state/claims/three.json" ]]
+[[ -f "$state/expired/three-1.json" ]]
+[[ -f "$workroot/three/source" ]]
+make_claim four
+gitdir=$(git -C "$workroot/four" rev-parse --absolute-git-dir)
+touch -d "@$((now + 600))" "$gitdir/index"
+lock_claims
+expire_claims "$((now + 1200))"
+unlock_claims
+[[ -f "$state/claims/four.json" ]]
+# Working-tree directory timestamps still capture actual source deletion.
+make_claim five
+rm "$workroot/five/source"
+touch -d "@$((now + 600))" "$workroot/five"
+lock_claims
+expire_claims "$((now + 1200))"
+unlock_claims
+[[ -f "$state/claims/five.json" ]]
 printf 'Claim lease tests passed.\n'
