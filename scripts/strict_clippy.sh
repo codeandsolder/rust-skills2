@@ -137,13 +137,19 @@ fi
 # multiplying compiler passes. Callers may deliberately select separate
 # scopes if their packages truly need different test-panic settings.
 resolve_test_policy() {
-    local rows=$1 effective='' policy spec
-    while IFS=$'\t' read -r policy spec; do
+    local rows=$1 effective='' visibility='' policy spec selected_visibility
+    while IFS=$'\t' read -r policy spec selected_visibility; do
         case "$policy" in
             strict|relaxed) ;;
             *) echo "rust-skills2: invalid selected test policy: $policy" >&2; return 2 ;;
         esac
         [[ -n "$spec" ]] || return 2
+        case "$selected_visibility" in
+            explicit|standard) ;;
+            *) echo "rust-skills2: invalid selected visibility policy" >&2; return 2 ;;
+        esac
+        [[ -z "$visibility" || "$visibility" == "$selected_visibility" ]] || return 2
+        visibility=$selected_visibility
         if [[ -n "$effective" && "$effective" != "$policy" ]]; then
             echo "rust-skills2: conflicting test-panic policies in selected packages; choose one policy for the scope" >&2
             return 2
@@ -151,7 +157,7 @@ resolve_test_policy() {
         effective=$policy
     done <<< "$rows"
     [[ -n "$effective" ]] || return 2
-    printf '%s\n' "$effective"
+    printf '%s\t%s\n' "$effective" "$visibility"
 }
 
 if [[ "$PHASE" != compile ]]; then
@@ -177,14 +183,15 @@ if [[ "$PHASE" != compile ]]; then
     fi
 
     POLICY_OUTPUT="$(node "$SOURCE_POLICY_SCRIPT" "$SOURCE_POLICY_MODULE" "$TOOLCHAIN" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[@]}")"
-    TEST_POLICY=$(resolve_test_policy "$POLICY_OUTPUT")
+    resolved_policy=$(resolve_test_policy "$POLICY_OUTPUT")
+    IFS=$'\t' read -r TEST_POLICY VISIBILITY_POLICY <<< "$resolved_policy"
 
     if [[ "$PHASE" == preflight ]]; then
         # The provider allocates one private runner-local plan per exact scope.
         # Publish only after every mandatory source/license check has succeeded.
         (
             umask 077
-            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "$TEST_POLICY" > "$PLAN"
+            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "$TEST_POLICY" "$VISIBILITY_POLICY" > "$PLAN"
         )
         exit 0
     fi
@@ -200,6 +207,7 @@ else
             exit 2
         fi
         IFS= read -r TEST_POLICY
+        IFS= read -r VISIBILITY_POLICY
         if IFS= read -r _extra; then
             echo "rust-skills2: unexpected trailing strict plan data" >&2
             exit 2
@@ -297,6 +305,16 @@ LINT_ARGS=(
     -Dclippy::deprecated_attributes_without_note
     -Dclippy::must_use_without_reason
 )
+
+# A scope that already requires reachable public declarations must not also
+# require the opposite style preference. Promote unreachable_pub to an
+# explicit denial for the entire invocation, and replace only its conflicting
+# Clippy lint. Scopes without the existing Cargo constraint are unchanged.
+case "$VISIBILITY_POLICY" in
+    explicit) LINT_ARGS+=(-Dunreachable_pub -Aclippy::redundant_pub_crate) ;;
+    standard) ;;
+    *) echo "rust-skills2: invalid strict plan visibility policy" >&2; exit 2 ;;
+esac
 
 run_clippy() {
     printf 'rust-skills2: cargo +%s clippy' "$TOOLCHAIN"

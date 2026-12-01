@@ -94,7 +94,7 @@ for(const module of modules) {
   for(const [i,item] of golden.cases.entries()) {
     const actual=check(module,item);
     assert.deepEqual({status:actual.status,rows:actual.rows},
-      {status:item.status,rows:item.rows},
+      {status:item.status,rows:item.rows.map(row => row + '\tstandard')},
       'case '+(i+1)+' '+item.fixture+' default='+item.default+
         ' selectors='+item.selectors.join(' ')+'\n'+actual.stderr);
     if(item.status!==0) {

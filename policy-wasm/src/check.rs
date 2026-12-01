@@ -44,12 +44,52 @@ pub struct Report {
     pub suppression_attributes: usize,
     pub violations: Vec<String>,
     workspace_policy: Option<Result<Vec<crate::workspace::Row>, String>>,
+    explicit_visibility: bool,
 }
 
 fn lint_level(value: &toml::Value) -> Option<&str> {
     value
         .as_str()
         .or_else(|| value.get("level").and_then(toml::Value::as_str))
+}
+
+/// Prefer explicit visibility when the selected Cargo scope already enables
+/// unreachable_pub. The opposite Clippy style rule cannot coexist with it.
+fn explicit_visibility(manifest: &toml::Value, workspace: &toml::Value) -> bool {
+    let own = manifest.get("lints");
+    let lints = if own
+        .and_then(|table| table.get("workspace"))
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+    {
+        workspace
+            .get("workspace")
+            .and_then(|table| table.get("lints"))
+    } else {
+        own
+    };
+    lints
+        .and_then(|table| table.get("rust"))
+        .and_then(|rust| {
+            rust.get("unreachable_pub")
+                .or_else(|| rust.get("unreachable-pub"))
+        })
+        .and_then(lint_level)
+        .is_some_and(|level| matches!(level, "warn" | "deny" | "forbid"))
+}
+
+fn scope_explicit_visibility(
+    root: &Path,
+    packages: &[&Package],
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let workspace: toml::Value = toml::from_str(&fs::read_to_string(root)?)?;
+    for package in packages {
+        let manifest: toml::Value = toml::from_str(&fs::read_to_string(&package.manifest)?)?;
+        if explicit_visibility(&manifest, &workspace) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn check_manifest(
@@ -315,6 +355,7 @@ pub fn check(input: Input) -> Result<Report, Box<dyn std::error::Error>> {
         suppression_attributes: 0,
         violations: Vec::new(),
         workspace_policy: None,
+        explicit_visibility: false,
     };
     check_flags(&input, &mut report.violations);
     let mut manifests = input
@@ -369,6 +410,13 @@ pub fn check(input: Input) -> Result<Report, Box<dyn std::error::Error>> {
             .workspace_request
             .as_ref()
             .map(|request| crate::workspace::resolve(request, &input.packages));
+        if let Some(request) = &input.workspace_request
+            && matches!(report.workspace_policy, Some(Ok(_)))
+        {
+            let selected = crate::workspace::select(&input.packages, request)?;
+            report.explicit_visibility =
+                scope_explicit_visibility(&input.workspace_manifest, &selected)?;
+        }
     }
     Ok(report)
 }
