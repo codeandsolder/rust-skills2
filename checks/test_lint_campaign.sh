@@ -64,7 +64,7 @@ cat >"$tmp/repo/tests/relaxed.rs" <<'RS'
 #[test]
 fn relaxed() {
     let value: u32 = "123456".parse().unwrap();
-    assert_eq!(value, 123456);
+    assert_eq!(value, 123_456);
 }
 RS
 (
