@@ -18,7 +18,7 @@ git -C "$repo" push -q origin campaign
 printf '[{"id":"1","title":"Test","depends":[],"paths":["README.md"]}]\n' > "$tmp/issues.json"
 # The gate checks the real merged candidate and receives its exact baseline.
 (cd "$repo"; bash "$tool" init-issues "$state" campaign "$tmp/worktrees" "$tmp/issues.json" \
-    "test \"\$1\" = \"\$(git rev-parse HEAD^1)\" && test -f README.md && test ! -f '$tmp/block-shared'")
+    "test \"\$1\" = \"\$(git rev-parse HEAD^1)\" && test \"\$2\" = campaign && test -f README.md && test ! -f '$tmp/block-shared'")
 run() { bash "$tool" "$1" "$state" "${@:2}"; }
 id=$(jq -er .id "$state/config.json")
 old_registry=$(jq -er .registry "$state/config.json")
