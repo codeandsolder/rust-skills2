@@ -187,16 +187,16 @@
     "strict-ci-test-correctness-blocked": {
       "status": 0,
       "counts": [
-        2,
+        3,
         0,
-        0
+        1
       ],
       "violations": []
     },
     "strict-ci-test-panics": {
       "status": 0,
       "counts": [
-        1,
+        2,
         0,
         0
       ],
