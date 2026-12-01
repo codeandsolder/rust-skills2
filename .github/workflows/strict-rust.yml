@@ -58,11 +58,25 @@ permissions:
   contents: read
 
 jobs:
+  dependency-scan:
+    if: inputs.dependency-quality
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@370f89b231df242bb935485146923ed461321275 # main
+    with:
+      working-directories: ${{ format('[{0}]', toJSON(inputs.working-directory)) }}
+      checkout-submodules: ${{ inputs.checkout-submodules }}
+
   strict-rust:
+    needs: dependency-scan
+    if: ${{ always() && !cancelled() }}
     name: Strict Rust + Python policy
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","Linux","X64","local-ci"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
+      - name: Require independent dependency scan
+        if: inputs.dependency-quality && needs.dependency-scan.result != 'success'
+        shell: bash
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -94,16 +108,16 @@ jobs:
           python-ci-paths: ${{ inputs.python-ci-paths }}
 
       - name: Enforce PR workflow supersession across all caller workflows
-        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@370f89b231df242bb935485146923ed461321275 # main
 
       - name: Enforce canonical Rust CI caching
-        uses: codeandsolder/ci-workflows/.github/actions/rust-ci-sccache-policy@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/rust-ci-sccache-policy@370f89b231df242bb935485146923ed461321275 # main
         with:
           strict-ref: ${{ job.workflow_sha }}
 
       - name: Quarantine newly introduced crates.io versions across all workspaces
         if: github.event_name == 'pull_request'
-        uses: codeandsolder/ci-workflows/.github/actions/cargo-release-quarantine@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/cargo-release-quarantine@370f89b231df242bb935485146923ed461321275 # main
         with:
           base-ref: ${{ github.event.pull_request.base.sha }}
           lockfile: auto
@@ -111,7 +125,7 @@ jobs:
 
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@370f89b231df242bb935485146923ed461321275 # main
         with:
           rust-toolchain: ${{ inputs.rust-toolchain }}
 
@@ -123,13 +137,14 @@ jobs:
           targets: ${{ inputs.rust-targets }}
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        id: cache
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@370f89b231df242bb935485146923ed461321275 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
 
       - name: Prepare declared native build dependencies
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@370f89b231df242bb935485146923ed461321275 # main
         with:
           mode: ${{ github.event.repository.private && 'managed' || 'hosted' }}
           host-packages: ${{ inputs.apt-packages }}
@@ -151,14 +166,8 @@ jobs:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           install-toolchain: "false"
 
-      - name: Enforce dependency consolidation and report advisories
-        if: inputs.dependency-quality
-        uses: codeandsolder/ci-workflows/.github/actions/rust-dependency-quality@e729629bbe50587a859aecc7da8d606878490e88 # main
-        with:
-          working-directories: ${{ format('[{0}]', toJSON(inputs.working-directory)) }}
-
       - name: Show Cargo future-incompatibility report
-        if: failure()
+        if: failure() && steps.compiler.outcome == 'success'
         working-directory: ${{ inputs.working-directory }}
         shell: bash
         env:
@@ -168,5 +177,5 @@ jobs:
 
 
       - name: Finalize mandatory sccache
-        if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        if: always() && steps.cache.outcome == 'success'
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@370f89b231df242bb935485146923ed461321275 # main
