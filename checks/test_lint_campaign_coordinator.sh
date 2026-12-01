@@ -24,7 +24,8 @@ for name in producer consumer; do
 done
 jq -n --arg producer "$tmp/producer-state" --arg consumer "$tmp/consumer-state" '
  {repositories:{producer:{state:$producer},consumer:{state:$consumer}},
-  external_gates:[{issue:"consumer#1",requires:["producer#1"]}]}' > "$registry"
+  external_gates:[{issue:"consumer#1",requires:["producer#1"]}],
+  validation_priority:["consumer#1"]}' > "$registry"
 run() { local name=$1 action=$2; shift 2; bash "$tool" "$action" "$tmp/$name-state" "$@"; }
 for name in producer consumer; do
     run "$name" coordinate "$registry"
@@ -68,4 +69,39 @@ run consumer drain
 [[ $(jq -er .status "$tmp/consumer-state/queue/000000001.json") == published ]]
 [[ $(git --git-dir="$tmp/consumer.git" show main:README.md) == $'initial\nworker 1' ]]
 [[ ! -e "$tmp/consumer-state/logs/queue-000000001.blocked" ]]
-printf 'Cross-campaign real publication and final gate recheck passed.\n'
+# The actual validator must honor an explicit zero-impact nomination,
+# not just expose a sorted preview. Distinct oracle identities prevent
+# batching, so the two focused receipts prove real publication order.
+repo="$tmp/producer"
+git -C "$repo" fetch -q origin main
+git -C "$repo" reset -q --hard origin/main
+printf 'initial\n' >"$repo/third.md"
+printf 'initial\n' >"$repo/fourth.md"
+git -C "$repo" add third.md fourth.md
+git -C "$repo" commit -qm 'priority fixture paths'
+git -C "$repo" push -q origin main
+jq '. + [
+    {id:"3",title:"Ordinary",depends:[],paths:["third.md"]},
+    {id:"4",title:"Accelerator",depends:[],paths:["fourth.md"]}
+]' "$tmp/producer-issues.json" >"$tmp/producer-extended.json"
+run producer amend-issues "$tmp/producer-extended.json"
+(
+    flock -x 9
+    jq '.validation_priority=["producer#4"]' "$registry" >"$registry.tmp"
+    mv "$registry.tmp" "$registry"
+) 9>"$tmp/registry.lock"
+prepare producer 3 third.md
+prepare producer 4 fourth.md
+NGSPICE_BIN="$tmp/oracle-ordinary" run producer publish w3 "printf '3\n' >> '$tmp/priority-order'"
+NGSPICE_BIN="$tmp/oracle-accelerator" run producer publish w4 "printf '4\n' >> '$tmp/priority-order'"
+run producer queue-plan | jq -e '.next=="000000004"' >/dev/null
+run producer drain
+[[ $(<"$tmp/priority-order") == $'4\n3' ]]
+[[ $(jq -er .status "$tmp/producer-state/queue/000000003.json") == published ]]
+[[ $(jq -er .status "$tmp/producer-state/queue/000000004.json") == published ]]
+early=$(<"$tmp/producer-state/queue/000000004.merged")
+late=$(<"$tmp/producer-state/queue/000000003.merged")
+[[ "$early" != "$late" ]]
+git -C "$repo" fetch -q origin main
+git -C "$repo" merge-base --is-ancestor "$early" "$late"
+printf 'Cross-campaign real publication, explicit priority and final gate recheck passed.\n'
