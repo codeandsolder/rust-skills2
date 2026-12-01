@@ -132,6 +132,28 @@ if [[ "$PHASE" == all || "$PHASE" == format ]]; then
     [[ "$PHASE" != format ]] || exit 0
 fi
 
+# A Cargo invocation has one Clippy configuration. Refuse conflicting
+# selected-package policies rather than weakening a strict sibling or
+# multiplying compiler passes. Callers may deliberately select separate
+# scopes if their packages truly need different test-panic settings.
+resolve_test_policy() {
+    local rows=$1 effective='' policy spec
+    while IFS=$'\t' read -r policy spec; do
+        case "$policy" in
+            strict|relaxed) ;;
+            *) echo "rust-skills2: invalid selected test policy: $policy" >&2; return 2 ;;
+        esac
+        [[ -n "$spec" ]] || return 2
+        if [[ -n "$effective" && "$effective" != "$policy" ]]; then
+            echo "rust-skills2: conflicting test-panic policies in selected packages; choose one policy for the scope" >&2
+            return 2
+        fi
+        effective=$policy
+    done <<< "$rows"
+    [[ -n "$effective" ]] || return 2
+    printf '%s\n' "$effective"
+}
+
 if [[ "$PHASE" != compile ]]; then
     if [[ "$PHASE" == preflight && -e "$PLAN" ]]; then
         echo "rust-skills2: strict preflight requires a fresh plan path" >&2
@@ -154,18 +176,15 @@ if [[ "$PHASE" != compile ]]; then
         exit 2
     fi
 
-    if has_cargo_arg --all-targets; then
-        POLICY_OUTPUT="$(node "$SOURCE_POLICY_SCRIPT" "$SOURCE_POLICY_MODULE" "$TOOLCHAIN" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[@]}")"
-    else
-        node "$SOURCE_POLICY_SCRIPT" "$SOURCE_POLICY_MODULE" "$TOOLCHAIN"
-    fi
+    POLICY_OUTPUT="$(node "$SOURCE_POLICY_SCRIPT" "$SOURCE_POLICY_MODULE" "$TOOLCHAIN" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[@]}")"
+    TEST_POLICY=$(resolve_test_policy "$POLICY_OUTPUT")
 
     if [[ "$PHASE" == preflight ]]; then
         # The provider allocates one private runner-local plan per exact scope.
         # Publish only after every mandatory source/license check has succeeded.
         (
             umask 077
-            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "${POLICY_OUTPUT:-}" > "$PLAN"
+            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "$TEST_POLICY" > "$PLAN"
         )
         exit 0
     fi
@@ -180,14 +199,32 @@ else
             echo "rust-skills2: strict plan does not match the compilation scope" >&2
             exit 2
         fi
-        POLICY_OUTPUT=$(cat)
+        IFS= read -r TEST_POLICY
+        if IFS= read -r _extra; then
+            echo "rust-skills2: unexpected trailing strict plan data" >&2
+            exit 2
+        fi
     } < "$PLAN"
 fi
 
 # The reusable gate intentionally owns Clippy configuration. A project-local
 # clippy.toml may contain useful developer preferences, but it must not be able
 # to weaken the central CI policy (for example by allowing unwrap in consts).
-export CLIPPY_CONF_DIR="$ACTION_DIR"
+case "$TEST_POLICY" in
+    strict) export CLIPPY_CONF_DIR="$ACTION_DIR" ;;
+    relaxed)
+        # Both configurations are provider-owned, stable paths visible to the
+        # compiler sandbox. Only the three native test-context switches differ.
+        if ! sed -E 's/^(allow-(panic|expect|unwrap)-in-tests) = false$/\1 = true/' \
+            "$ACTION_DIR/clippy.toml" | cmp -s - "$ACTION_DIR/test-panics/clippy.toml"; then
+            echo "rust-skills2: test-panic configuration differs from canonical policy" >&2
+            exit 2
+        fi
+        export CLIPPY_CONF_DIR="$ACTION_DIR/test-panics"
+        ;;
+    *) echo "rust-skills2: invalid strict plan policy: $TEST_POLICY" >&2; exit 2 ;;
+esac
+echo "rust-skills2: one strict Clippy invocation (test panic policy: $TEST_POLICY)"
 if [[ "$INVENTORY" == true ]]; then
     unset CARGO_BUILD_WARNINGS
 else
@@ -262,17 +299,15 @@ LINT_ARGS=(
 )
 
 run_clippy() {
-    local -n cargo_args_ref=$1
-    local -n lint_args_ref=$2
     printf 'rust-skills2: cargo +%s clippy' "$TOOLCHAIN"
-    printf ' %q' "${cargo_args_ref[@]}"
+    printf ' %q' "${CARGO_ARGS[@]}"
     printf ' --'
-    printf ' %q' "${lint_args_ref[@]}"
+    printf ' %q' "${LINT_ARGS[@]}"
     printf '\n'
     if [[ "$INVENTORY" == true ]]; then
-        local -a diagnostics=() selectors=("${cargo_args_ref[@]}")
+        local -a diagnostics=() selectors=("${CARGO_ARGS[@]}")
         local arg
-        for arg in "${lint_args_ref[@]}"; do
+        for arg in "${LINT_ARGS[@]}"; do
             case "$arg" in
                 -Dclippy::correctness|-Dclippy::suspicious|-Dclippy::perf|-Dunsafe_op_in_unsafe_fn) diagnostics+=("$arg") ;;
                 -D*) diagnostics+=("-W${arg#-D}") ;;
@@ -282,108 +317,8 @@ run_clippy() {
         if ! has_cargo_arg --keep-going; then selectors+=(--keep-going); fi
         cargo "+$TOOLCHAIN" clippy "${selectors[@]}" --message-format=json -- "${diagnostics[@]}" -Dclippy::suspicious_operation_groupings >&3
     else
-        cargo "+$TOOLCHAIN" clippy "${cargo_args_ref[@]}" -- "${lint_args_ref[@]}"
+        cargo "+$TOOLCHAIN" clippy "${CARGO_ARGS[@]}" -- "${LINT_ARGS[@]}"
     fi
 }
 
-if ! has_cargo_arg --all-targets; then
-    run_clippy CARGO_ARGS LINT_ARGS
-    exit 0
-fi
-
-STRICT_PACKAGES=()
-RELAXED_PACKAGES=()
-while IFS=$'\t' read -r policy package_spec; do
-    [[ -z "$policy" ]] && continue
-    case "$policy" in
-        strict) STRICT_PACKAGES+=("$package_spec") ;;
-        relaxed) RELAXED_PACKAGES+=("$package_spec") ;;
-        *)
-            echo "rust-skills2: invalid workspace policy row: $policy $package_spec" >&2
-            exit 2
-            ;;
-    esac
-done <<< "$POLICY_OUTPUT"
-
-if (( ${#STRICT_PACKAGES[@]} == 0 && ${#RELAXED_PACKAGES[@]} == 0 )); then
-    echo "rust-skills2: workspace policy resolver returned no selected packages" >&2
-    exit 2
-fi
-
-if (( ${#RELAXED_PACKAGES[@]} == 0 )); then
-    run_clippy CARGO_ARGS LINT_ARGS
-    exit 0
-fi
-
-PRODUCTION_CARGO_ARGS=()
-for arg in "${CARGO_ARGS[@]}"; do
-    if [[ "$arg" != "--all-targets" ]]; then
-        PRODUCTION_CARGO_ARGS+=("$arg")
-    fi
-done
-run_clippy PRODUCTION_CARGO_ARGS LINT_ARGS
-
-# ShellCheck cannot see the local -n variable reference inside run_clippy.
-# shellcheck disable=SC2034
-EXAMPLE_CARGO_ARGS=("${PRODUCTION_CARGO_ARGS[@]}" --examples)
-run_clippy EXAMPLE_CARGO_ARGS LINT_ARGS
-
-TEST_LINT_ARGS=("${LINT_ARGS[@]}")
-TEST_LINT_ARGS+=(
-    -Aclippy::style
-    -Aclippy::complexity
-    -Aclippy::pedantic
-    -Aclippy::nursery
-    -Aclippy::unwrap_used
-    -Aclippy::expect_used
-    -Aclippy::panic
-    -Aclippy::panic_in_result_fn
-    -Aclippy::missing_panics_doc
-    -Aclippy::assertions_on_constants
-    -Aunfulfilled_lint_expectations
-    -Aclippy::undocumented_unsafe_blocks
-    -Aclippy::missing_safety_doc
-    -Dclippy::correctness
-    -Dclippy::suspicious
-    -Dclippy::perf
-    -Dclippy::todo
-    -Dclippy::unimplemented
-    -Dclippy::dbg_macro
-    -Dclippy::await_holding_lock
-)
-
-if (( ${#STRICT_PACKAGES[@]} == 0 )); then
-    run_clippy CARGO_ARGS TEST_LINT_ARGS
-    exit 0
-fi
-
-GROUP_BASE_ARGS=()
-for ((i = 0; i < ${#CARGO_ARGS[@]}; i++)); do
-    arg="${CARGO_ARGS[$i]}"
-    case "$arg" in
-        --workspace|--all-targets|--lib|--bins|--examples|--tests|--benches)
-            ;;
-        -p|--package|--exclude|--bin|--example|--test|--bench)
-            ((i += 1))
-            ;;
-        --package=*|--exclude=*|--bin=*|--example=*|--test=*|--bench=*)
-            ;;
-        *)
-            GROUP_BASE_ARGS+=("$arg")
-            ;;
-    esac
-done
-
-STRICT_TEST_CARGO_ARGS=("${GROUP_BASE_ARGS[@]}")
-for package_spec in "${STRICT_PACKAGES[@]}"; do
-    STRICT_TEST_CARGO_ARGS+=(--package "$package_spec")
-done
-STRICT_TEST_CARGO_ARGS+=(--tests --benches)
-run_clippy STRICT_TEST_CARGO_ARGS LINT_ARGS
-
-RELAXED_TEST_CARGO_ARGS=("${GROUP_BASE_ARGS[@]}")
-for package_spec in "${RELAXED_PACKAGES[@]}"; do
-    RELAXED_TEST_CARGO_ARGS+=(--package "$package_spec")
-done
-RELAXED_TEST_CARGO_ARGS+=(--tests --benches)
-run_clippy RELAXED_TEST_CARGO_ARGS TEST_LINT_ARGS
+run_clippy

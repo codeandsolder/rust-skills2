@@ -37,7 +37,7 @@ cargo clippy --locked --workspace --all-targets -- <strict policy>
 ```
 
 Projects that deliberately use panic-style test assertions can opt in to a
-split pass:
+native test-context exception:
 
 ```yaml
 jobs:
@@ -47,55 +47,27 @@ jobs:
       allow-test-panics: true
 ```
 
-With the default `--all-targets` selector, `allow-test-panics` first runs
-the full policy against the selected workspace/packages' actual default production
-targets (library and/or binaries), then against examples. This works for
-library-only, binary-only, and mixed crates without inventing target kinds that
-do not exist. It then runs the all-targets pass with test/benchmark-only
-non-correctness policy relaxed:
-the `style`, `complexity`, `pedantic`, and `nursery` groups plus
-`unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`,
-`missing_panics_doc`, `assertions_on_constants`, test-only unsafe/safety-doc
-annotation lints, and `unfulfilled_lint_expectations` (production expectations
-can legitimately be inactive in a test compilation). The `correctness`,
-`suspicious`, and `perf` groups remain fatal even in tests, as do `todo`,
-`unimplemented`, `dbg_macro`, and `await_holding_lock`; the gate reasserts them
-after the test-only allows because command-line lint ordering is significant.
-Production targets therefore still pass the uncompromised policy. Source-level
-suppression rules remain unchanged.
+Every selected scope runs exactly one Clippy invocation. The opt-in changes
+only `allow-panic-in-tests`, `allow-expect-in-tests`, and
+`allow-unwrap-in-tests` in the provider-owned Clippy configuration. All lint
+groups, unsafe documentation, unfulfilled lint expectations, and other
+restriction lints remain fatal, including in tests and benchmarks. Clippy
+determines which contexts qualify as tests; production and const evaluation
+remain strict. Source-level suppression rules remain unchanged.
 
-For workspaces, that policy is automatically inherited by every selected member.
-New members need no lint stanza of their own: the gate discovers them with
-`cargo metadata` and applies the workspace default. A legacy or upstream-heavy
-member can opt into relaxed test/bench panic ergonomics without weakening
-production code or its siblings:
-
-```toml
-[package.metadata.rust-skills2]
-allow-test-panics = true
-allow-test-panics-reason = "Inherited upstream tests; production remains strict"
-```
-
-A workspace-wide repository default can also live in the virtual/root manifest:
+Workspace and package metadata may specify the effective test-panic policy:
 
 ```toml
 [workspace.metadata.rust-skills2]
 allow-test-panics = true
-allow-test-panics-reason = "Large inherited test suite; migrate opportunistically"
+allow-test-panics-reason = "Inherited upstream tests"
 ```
 
-Package metadata wins over the workspace default, so a member can strengthen a
-relaxed workspace back to strict with `allow-test-panics = false`. The reusable
-workflow input remains the fallback default for repositories that do not declare
-metadata. Any metadata change from strict to relaxed must include a non-empty
-reason; strengthening overrides need no reason.
-
-When a selected workspace mixes strict and relaxed members, the gate runs one
-fully strict production pass and a strict examples pass for the selected set,
-then groups test/bench Clippy runs by effective policy. The relaxed group allows
-only the existing test ergonomics set; `correctness`, `suspicious`, `perf`,
-`todo`, `unimplemented`, `dbg_macro`, and `await_holding_lock` remain fatal. The two attribute-documentation
-restriction lints also remain fatal in relaxed tests and benchmarks.
+Package metadata takes precedence over workspace metadata, which takes
+precedence over the workflow input. Weakening an inherited strict default
+requires a non-empty reason. A single selected scope must have one effective
+policy: mixed settings are rejected before compilation, not split into extra
+passes or silently relaxed. Prefer a uniform workspace policy.
 
 For a Rust workspace below the repository root:
 

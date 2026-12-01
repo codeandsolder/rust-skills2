@@ -30,6 +30,7 @@ done
 export RUSTUP_HOME="$tmp/rustup" RUSTUP_AUTO_INSTALL=0
 export LINT_CAMPAIGN_NIGHTLY="$channel"
 bash "$SKILLS/checks/test_lint_campaign_leases.sh"
+bash "$SKILLS/checks/test_lint_campaign_issue_status.sh"
 bash "$SKILLS/checks/test_lint_campaign_priority.sh"
 bash "$SKILLS/checks/test_lint_campaign_main.sh"
 export RUST_SKILLS2_ALLOW_TEST_PANICS=true
@@ -64,7 +65,7 @@ cat >"$tmp/repo/tests/relaxed.rs" <<'RS'
 #[test]
 fn relaxed() {
     let value: u32 = "123456".parse().unwrap();
-    assert_eq!(value, 123456);
+    assert_eq!(value, 123_456);
 }
 RS
 (

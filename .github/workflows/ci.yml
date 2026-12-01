@@ -104,8 +104,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+        # These checks validate OS portability, not CPU-specific execution.
+        # Preserve the required OS check names while using the Intel pool.
+        include:
+          - os: macos-15
+            runner: macos-15-intel
+          - os: windows-2025
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -376,19 +382,19 @@ jobs:
           cargo-args: "--locked --all-targets"
           allow-test-panics: "true"
 
-      - name: Workspace members inherit strict policy with package test override
+      - name: Package metadata enables test panics in a selected scope
         uses: ./.github/actions/rust-strict
         with:
           working-directory: checks/fixtures/strict-ci-workspace-overrides
-          cargo-args: "--locked --workspace --all-targets"
+          cargo-args: "--locked --package legacy-member --all-targets"
 
-      - name: Workspace test default may be strengthened per package
+      - name: Workspace test default applies to a selected scope
         uses: ./.github/actions/rust-strict
         with:
           working-directory: checks/fixtures/strict-ci-workspace-default-panics
-          cargo-args: "--locked --workspace --all-targets"
+          cargo-args: "--locked --package legacy-member --all-targets"
 
-      - name: Package test override does not relax sibling workspace members
+      - name: Mixed workspace test policies are rejected before compilation
         shell: bash
         env:
           RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-workspace-overrides-blocked
@@ -396,11 +402,36 @@ jobs:
           RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
         run: |
           set -euo pipefail
-          if bash scripts/strict_clippy.sh; then
-            echo "package test override unexpectedly relaxed a strict sibling" >&2
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "mixed test policy unexpectedly accepted" >&2
             exit 1
           fi
-          echo "package test override stayed scoped to its workspace member"
+          printf '%s\n' "$output"
+          [[ "$output" == *'conflicting test-panic policies in selected packages'* ]]
+          [[ "$output" != *'rust-skills2: cargo +'*' clippy '* ]]
+
+      - name: Explicit strict package rejects unwrap
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-workspace-overrides-blocked
+          RUST_SKILLS2_CARGO_ARGS: "--locked --package strict-member --all-targets"
+          RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
+        run: |
+          set -euo pipefail
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "strict package unexpectedly allowed unwrap" >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'used `unwrap()` on a `Result` value'* ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Test panic opt-in still rejects production expect
         shell: bash
@@ -431,6 +462,33 @@ jobs:
             exit 1
           fi
           echo "test-panic opt-in preserved test correctness policy"
+
+      - name: Test panic opt-in retains style safety and expectation lints
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-test-correctness-blocked
+          RUST_SKILLS2_CARGO_ARGS: "--locked --test other_policy"
+          RUST_SKILLS2_ALLOW_TEST_PANICS: "true"
+          RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
+        run: |
+          set -euo pipefail
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "test panic opt-in weakened unrelated policy" >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'clippy::items-after-statements'* ]]
+          [[ "$output" == *'clippy::undocumented-unsafe-blocks'* ]]
+          [[ "$output" == *'clippy::missing-safety-doc'* ]]
+          [[ "$output" == *'unfulfilled-lint-expectations'* ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Reasoned large-enum performance tradeoff may stay inline
         uses: ./.github/actions/rust-strict
