@@ -87,18 +87,20 @@ next_validation_job() {
 # check and push. Registry writers take its exclusive lock before amending
 # manifests/gates. No claims lock is held here, avoiding lock inversion.
 lock_publication_gates() {
-    local job=$1 coordinator
+    local coordinator jobs job
     [[ -f "$state/issues.json" ]] || return 0
+    jobs=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length>0))')
     coordinator=$(configured_coordinator) || return 1
     if [[ -n "$coordinator" ]]; then
         exec {publication_fd}>"$(dirname "$coordinator")/registry.lock"
         flock -s "$publication_fd" || return 1
     fi
-    if ! queue_plan "$coordinator" | jq -e --arg job "$job" '
-        .campaign as $current |
-        any(.jobs[]; .campaign == $current and .job == $job
-            and .waiting_for == [] and .status == "running")' >/dev/null; then
-        touch "$state/logs/queue-$job.blocked"
+    if ! queue_plan "$coordinator" | jq -e --argjson requested "$jobs" '
+        .campaign as $current | .jobs as $plan |
+        all($requested[]; . as $job |
+            any($plan[]; .campaign == $current and .job == $job
+                and .waiting_for == [] and .status == "running"))' >/dev/null; then
+        for job in "$@"; do touch "$state/logs/queue-$job.blocked"; done
         die "publication prerequisites are no longer satisfied"
     fi
 }
@@ -226,13 +228,36 @@ cleanup_submission_refs() {
         fi
     done < <(jq -r '.cleanup_refs[]' "$claim")
 }
+merge_submission() {
+    local record=$1 tip=$2 source shared job
+    claim=$record
+    source=$(jq -er .source "$record")
+    job=$(jq -er .job "$record")
+    shared=$(git_repo merge-base "$tip" "$source")
+    scope_diff "$shared" "$source"
+    if ! git_work merge --no-edit "$source"; then
+        if [[ -f "$state/issues.json" ]]; then
+            git_work diff --name-only --diff-filter=U -z |
+                jq -Rs --arg tip "$tip" --arg source "$source" \
+                    '{target:$tip,source:$source,paths:(split("\u0000")|map(select(length>0)))}' \
+                    >"$state/logs/queue-$job.conflict.tmp"
+            if jq -e '.paths|length>0' "$state/logs/queue-$job.conflict.tmp" >/dev/null; then
+                mv "$state/logs/queue-$job.conflict.tmp" "$state/logs/queue-$job.conflict.json"
+            else
+                rm -f "$state/logs/queue-$job.conflict.tmp"
+            fi
+        fi
+        die "merge failed; recover job $job to reconcile against current target"
+    fi
+    scope_diff "$tip" "$(git_work rev-parse HEAD)"
+}
+
 validate_job() {
-    local record=$1 tip source revision shared oracle job
+    local record=$1 tip source revision oracle job
     claim=$record
     worker=$(jq -er .worker "$record")
     job=$(jq -er .job "$record")
     source=$(jq -er .source "$record")
-    focused=$(jq -er .focused "$record")
     oracle=$(jq -r '.oracle // ""' "$record")
     if [[ -n "$oracle" ]]; then export NGSPICE_BIN="$oracle"; fi
     tip=$(remote_tip)
@@ -240,27 +265,11 @@ validate_job() {
         revision=$tip
     else
         validator_checkout "$tip"
-        shared=$(git_repo merge-base "$tip" "$source")
-        scope_diff "$shared" "$source"
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
             inventory "$work" "$tip" "$state/build/validator"
         fi
-        if ! git_work merge --no-edit "$source"; then
-            if [[ -f "$state/issues.json" ]]; then
-                git_work diff --name-only --diff-filter=U -z |
-                    jq -Rs --arg tip "$tip" --arg source "$source" \
-                        '{target:$tip,source:$source,paths:(split("\u0000")|map(select(length>0)))}' \
-                        >"$state/logs/queue-$job.conflict.tmp"
-                if jq -e '.paths|length>0' "$state/logs/queue-$job.conflict.tmp" >/dev/null; then
-                    mv "$state/logs/queue-$job.conflict.tmp" "$state/logs/queue-$job.conflict.json"
-                else
-                    rm -f "$state/logs/queue-$job.conflict.tmp"
-                fi
-            fi
-            die "merge failed; recover job $job to reconcile against current target"
-        fi
+        merge_submission "$record" "$tip"
         revision=$(git_work rev-parse HEAD)
-        scope_diff "$tip" "$revision"
         # Direct-main campaigns use their configured shared CI gate in
         # validate(), not a separate historical Clippy inventory.
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
@@ -268,7 +277,7 @@ validate_job() {
             compare_inventory "$tip" "$revision"
         fi
         git_work diff --no-color -U0 "$tip" "$revision" >"$state/logs/$revision.patch"
-        validate "$revision" "$tip"
+        validate "$revision" "$tip" "$record"
         # Admission can change during the regression gate. Recheck under
         # the coordinator lock before making the candidate visible.
         lock_publication_gates "$job"
@@ -285,8 +294,54 @@ validate_job() {
     mv "$state/queue/$job.merged.tmp" "$state/queue/$job.merged"
     cleanup_submission_refs "$revision"
 }
+run_validation_single() {
+    local job=$1 record rc
+    record="$state/queue/$job.json"
+    clear_validation_markers "$job"
+    say "validating queue job $job"
+    # An if-condition would disable errexit throughout the function.
+    set +e
+    (
+        set -e
+        # Used by the EXIT trap below.
+        # shellcheck disable=SC2034
+        started=$SECONDS
+        # The validator lock is held here. No other job can use this
+        # directory; discard any leftovers from an interrupted job.
+        build="$state/build/validator"
+        rm -rf -- "$build"
+        mkdir -p "$build"
+        trap 'rc=$?; rm -rf -- "$build"; printf "Timing: validation transaction %ss (exit %s)\n" "$((SECONDS-started))" "$rc"' EXIT
+        validate_job "$record"
+    ) >>"$state/logs/queue-$job.log" 2>&1
+    rc=$?
+    set -e
+    lock_claims
+    if ((rc==0)); then
+        queue_update "$record" published "$(cat "$state/queue/$job.merged")"
+    elif [[ -f "$state/logs/queue-$job.blocked" ]]; then
+        queue_update "$record" pending "publication prerequisites changed; waiting for dependencies"
+    elif [[ -f "$state/logs/queue-$job.retry" ]]; then
+        queue_update "$record" pending "target advanced during publication; retry on latest main"
+    elif [[ -f "$state/logs/queue-$job.conflict.json" ]]; then
+        queue_update "$record" failed "merge conflict; recover $job to reconcile against current target"
+    else
+        queue_update "$record" failed "exit $rc; see $state/logs/queue-$job.log"
+    fi
+    unlock_claims
+    say "queue job $job $(jq -r .status "$record")"
+    if ((rc==0)); then
+        close_published_issue "$record" "$(cat "$state/queue/$job.merged")" || true
+    fi
+}
+
+# shellcheck source=scripts/lint_campaign_batch.sh
+source "$SKILLS/scripts/lint_campaign_batch.sh"
+
 drain_queue() {
-    local job record rc tip staged old_claim original workpath source queue_ref
+    local job record tip staged old_claim original workpath source queue_ref selection
+    local -a jobs
+    recover_batch_publications
     while [[ -f "$registry" && ! -e "$state/migrating" ]]; do
         lock_claims
         expire_claims
@@ -308,7 +363,7 @@ drain_queue() {
             queue_update "$record" pending "recovered interrupted submission"
         done < <(queue_records | jq -r '.[]|select(.status=="staging")|.job')
         # A crashed running job is retried, checking ancestry before rebuilding.
-        if ! job=$(next_validation_job); then
+        if ! selection=$(next_validation_jobs); then
             unlock_claims
             say "cannot schedule validation; inspect the issue manifest and durable queue in $state"
             # A serving validator must recover after the manifest is repaired.
@@ -316,7 +371,7 @@ drain_queue() {
             [[ "$action" == serve ]] && return 0
             return 1
         fi
-        if [[ -z "$job" ]]; then
+        if [[ -z "$selection" ]]; then
             unlock_claims
             tip=$(git_repo rev-parse "refs/remotes/origin/$target")
             if [[ ( "$direct_default" != true || ! -f "$state/issues.json" ) && ! -f "$state/inventory/$tip.json" ]]; then
@@ -325,49 +380,15 @@ drain_queue() {
             reconcile_periodically
             return
         fi
-        record="$state/queue/$job.json"
-        rm -f "$state/logs/queue-$job.conflict.json" "$state/logs/queue-$job.retry" "$state/logs/queue-$job.blocked"
-        queue_update "$record" running "validating against latest target"
+        mapfile -t jobs <<<"$selection"
+        for job in "${jobs[@]}"; do
+            record="$state/queue/$job.json"
+            clear_validation_markers "$job"
+            queue_update "$record" running "validating against latest target"
+        done
         unlock_claims
-        # A continuously populated queue must not starve issue closure or
-        # obsolete-ref collection. The running record protects this job's
-        # refs while lifecycle reconciliation takes its own locks.
         reconcile_periodically
-        say "validating queue job $job"
-        # An if-condition would disable errexit throughout the function.
-        set +e
-        (
-            set -e
-            # Used by the EXIT trap below.
-            # shellcheck disable=SC2034
-            started=$SECONDS
-            # The validator lock is held here. No other job can use this
-            # directory; discard any leftovers from an interrupted job.
-            build="$state/build/validator"
-            rm -rf -- "$build"
-            mkdir -p "$build"
-            trap 'rc=$?; rm -rf -- "$build"; printf "Timing: validation transaction %ss (exit %s)\n" "$((SECONDS-started))" "$rc"' EXIT
-            validate_job "$record"
-        ) >>"$state/logs/queue-$job.log" 2>&1
-        rc=$?
-        set -e
-        lock_claims
-        if ((rc==0)); then
-            queue_update "$record" published "$(cat "$state/queue/$job.merged")"
-        elif [[ -f "$state/logs/queue-$job.blocked" ]]; then
-            queue_update "$record" pending "publication prerequisites changed; waiting for dependencies"
-        elif [[ -f "$state/logs/queue-$job.retry" ]]; then
-            queue_update "$record" pending "target advanced during publication; retry on latest main"
-        elif [[ -f "$state/logs/queue-$job.conflict.json" ]]; then
-            queue_update "$record" failed "merge conflict; recover $job to reconcile against current target"
-        else
-            queue_update "$record" failed "exit $rc; see $state/logs/queue-$job.log"
-        fi
-        unlock_claims
-        say "queue job $job $(jq -r .status "$record")"
-        if ((rc==0)); then
-            close_published_issue "$record" "$(cat "$state/queue/$job.merged")" || true
-        fi
+        run_validation_group "${jobs[@]}"
     done
 }
 require_empty_queue() {

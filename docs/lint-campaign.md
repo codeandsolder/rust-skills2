@@ -201,6 +201,28 @@ Stage timings are recorded in the existing gate logs. On upgrade from a
 two-compiler campaign, queued Cargo +stable commands are migrated once to
 +nightly, with original records archived under STATE/migrations/nightly-only.
 New submissions must use nightly.
+Issue campaigns immediately take up to four ready submissions with the same
+shared reference-oracle context, in dependency-priority order. They do not
+wait for a full batch. Each source and incremental merge is scope-audited;
+overlapping but clean merges can share a batch. The complete strict inventory
+(where applicable) and shared smoke run once on the final combined tree,
+followed by every recorded focused check using its own oracle and the
+verified native compiler context. No intermediate merge is published.
+
+A batch has immutable intent, candidate, qualified and accepted records
+under `STATE/batches/batch.*`. After the complete gate, the validator rechecks
+all publication prerequisites under the shared coordinator lock and attempts
+one fast-forward push. It records acceptance before writing each member's
+receipt. An interrupted or uncertain push is reconciled against ancestry of
+the exact qualified candidate on the actual remote; partial receipt
+finalization is idempotent. If the combined validation fails, only that
+group is subdivided until failures are isolated. A changed target or changed
+publication prerequisites requeues the group instead of attributing a source
+failure. Migration stops further subdivisions at a safe boundary. Batch
+logs record total transaction time once and each member's queue log points
+to the shared evidence. Transaction-owned Cargo output is cleaned normally.
+Lint-only campaigns remain single-submission FIFO.
+
 Lint-only jobs are FIFO. Issue-mode pending jobs are ranked by the number
 of distinct unfinished transitive dependants, with FIFO ties. An interrupted
 running job is retried first; an active validation is never preempted.
