@@ -3,7 +3,8 @@
 set -euo pipefail
 SKILLS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 state=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-priority.XXXXXX")
-trap 'rm -rf -- "$state"' EXIT
+root=$state
+trap 'rm -rf -- "$root"' EXIT
 mkdir "$state/queue"
 source "$SKILLS/scripts/lint_campaign_queue.sh"
 job() {
@@ -52,3 +53,115 @@ job 000000004 2 published
 job 000000001 1 published
 expect ''
 printf 'Dependency-priority queue tests passed.\n'
+
+# Three campaigns, repeated gate declarations, a cross-repository diamond,
+# and an unrelated unresolved cycle. A running but blocked job cannot win.
+root=$state
+producer="$root/producer"; consumer="$root/consumer"; release="$root/release"
+mkdir -p "$producer/queue" "$consumer/queue" "$release/queue"
+cat > "$producer/issues.json" <<'JSON'
+[
+ {"id":"1","depends":[]},
+ {"id":"2","depends":[]},
+ {"id":"3","depends":["1"]},
+ {"id":"4","depends":["1"]},
+ {"id":"5","depends":["3","4"]},
+ {"id":"6","depends":[]}
+]
+JSON
+cat > "$consumer/issues.json" <<'JSON'
+[
+ {"id":"1","depends":[]},
+ {"id":"2","depends":["1"]},
+ {"id":"3","depends":["1"]},
+ {"id":"4","depends":["2","3"]},
+ {"id":"5","depends":[]},
+ {"id":"6","depends":[]},
+ {"id":"7","depends":["6"]}
+]
+JSON
+cat > "$release/issues.json" <<'JSON'
+[{"id":"1","depends":[]},{"id":"2","depends":[]}]
+JSON
+registry="$root/registry.json"
+jq -n --arg p "$producer" --arg c "$consumer" --arg r "$release" '
+ {repositories:{producer:{state:$p},consumer:{state:$c},release:{state:$r}},
+  external_gates:[
+    {issue:"consumer#1",requires:["producer#1"]},
+    {issue:"consumer#1",requires:["producer#1"]},
+    {issue:"release#1",requires:["consumer#4","producer#5"]},
+    {issue:"producer#6",requires:["consumer#6"]},
+    {issue:"consumer#6",requires:["producer#6"]}
+  ]}' > "$registry"
+for directory in "$producer" "$consumer" "$release"; do
+    jq -n --arg coordinator "$registry" '{coordinator:$coordinator}' > "$directory/config.json"
+done
+state=$producer
+job 000000001 2 pending
+job 000000002 1 pending
+job 000000003 3 running
+job 000000004 6 pending
+state=$consumer
+job 000000001 1 running
+job 000000002 5 pending
+job 000000003 6 pending
+state=$release
+job 000000001 1 pending
+job 000000002 2 pending
+state=$producer
+expect 000000002
+queue_plan | jq -e '
+  .cycle_blocked == ["consumer#6","consumer#7","producer#6"] and
+  (.jobs[] | select(.reference=="producer#1") | .impact == 8) and
+  (.jobs[] | select(.reference=="producer#3") | .waiting_for == ["producer#1"])
+' >/dev/null
+state=$consumer
+expect 000000002
+state=$release
+expect 000000002
+state=$producer
+job 000000002 1 published
+expect 000000003
+state=$consumer
+expect 000000001
+# Historical coordination links cannot revoke published receipts, including
+# old cycles. A fresh link blocks an unaccepted job at the final gate.
+jq '.external_gates += [{issue:"producer#1",requires:["consumer#6"]}]' "$registry" > "$registry.tmp"
+mv "$registry.tmp" "$registry"
+queue_plan | jq -e '
+  .historical_unmet == [{reference:"producer#1",waiting_for:["consumer#6"]}]
+  and (.jobs[] | select(.reference=="consumer#1") | .waiting_for == [])
+' >/dev/null
+mkdir "$state/logs"
+die() { printf '%s\n' "$*" >&2; exit 1; }
+(
+    lock_publication_gates 000000001
+    # Another open file description cannot acquire the exclusive lock.
+    if flock -xn "$root/registry.lock" true; then
+        die 'publication did not hold coordinator lock'
+    fi
+    unlock_publication_gates
+)
+flock -xn "$root/registry.lock" true
+jq '.external_gates += [{issue:"consumer#1",requires:["producer#2"]}]' "$registry" > "$registry.tmp"
+mv "$registry.tmp" "$registry"
+expect 000000002
+if (lock_publication_gates 000000001); then die 'new publication gate ignored'; fi
+[[ -f "$state/logs/queue-000000001.blocked" ]]
+cp "$registry" "$root/valid-registry"
+for bad in \
+    '.external_gates += [{issue:"unknown#1",requires:[]}]' \
+    '.external_gates += [{issue:"consumer#1",requires:["producer#999"]}]' \
+    '.external_gates += [{issue:"consumer#1",requires:"producer#1"}]' \
+    '.repositories.release.state = .repositories.producer.state' \
+    '.repositories.release.state = "/nonexistent-campaign-state"'; do
+    jq "$bad" "$root/valid-registry" > "$registry"
+    if next_validation_job >/dev/null 2>&1; then die "invalid registry accepted: $bad"; fi
+done
+cp "$root/valid-registry" "$registry"
+state=$producer
+job 000000001 2 published
+state=$consumer
+expect 000000001
+state=$root
+printf 'Cross-campaign admission and priority tests passed.\n'

@@ -125,6 +125,68 @@ its environment. For finite manual processing, use
 `"$tool" drain "$state"`; both commands share the same exclusive
 validator lock.
 
+## Coordinate multiple issue campaigns
+
+For independent repositories sharing producer/consumer contracts, place a
+coordinator registry outside all worktrees. Associate each initialized issue
+campaign with the same registry:
+
+```bash
+"$tool" coordinate /absolute/build/producer-campaign /absolute/build/coordinator/registry.json
+"$tool" coordinate /absolute/build/consumer-campaign /absolute/build/coordinator/registry.json
+"$tool" queue-plan /absolute/build/producer-campaign
+```
+
+The registry has this shape (other coordinator metadata is allowed):
+
+```json
+{
+  "repositories": {
+    "producer": {"state": "/absolute/build/producer-campaign"},
+    "consumer": {"state": "/absolute/build/consumer-campaign"}
+  },
+  "external_gates": [
+    {"issue": "consumer#23", "requires": ["producer#17"]}
+  ]
+}
+```
+
+Each state is a distinct canonical absolute path to a live issue campaign.
+Names identify issue namespaces, not Git remotes. Gate targets and prerequisites
+must exist in the registered manifests. Repeated gates for an issue are
+combined. The registry is authoritative for **publication** dependencies;
+claiming and independently qualifying source or consumer work can proceed
+before these gates are satisfied. Local issue dependencies still govern claims.
+
+Keep the registry and issue manifests on the same host as the validators.
+Coordinator writers must hold an exclusive flock on `registry.lock` beside
+the registry while amending related manifests and atomically replacing the
+registry. Selection reads one registry document and atomic receipt/manifest
+snapshots without holding that lock while acquiring claims. Before target
+push, the validator takes the shared registry lock and rechecks every
+publication prerequisite against current receipts. It holds that lock only
+through push, never during compilation or regression testing. A newly added
+unmet prerequisite leaves the candidate pending rather than publishing or
+classifying it as a source failure.
+
+The queue plan shows each pending, running, staging or failed job, its exact
+missing prerequisites and its number of distinct unfinished transitive
+dependants across all registered repositories. Each repository retains its
+own serial validator. Eligible interrupted jobs are retried first; other
+eligible jobs rank by impact, then FIFO. Unknown references or unavailable
+state fail closed. Unresolved dependency cycles and their blocked descendants
+are listed separately; unrelated eligible jobs still run. Historical published
+receipts satisfy prerequisites even if later coordination links make their
+historical order inconsistent; the plan reports these separately.
+
+For an existing campaign, stop its validator and pause new worker commands
+using the documented migration procedure. Upgrade to the same clean policy
+revision on all participating campaigns, associate their states, inspect
+`queue-plan` for unexpected prerequisites or cycles, then restart the
+validators. Do not edit a loaded policy script underneath a serving validator.
+Association does not change claims, queued source revisions, toolchain,
+focused commands or the CI gate.
+
 The validator processes jobs in a dedicated reusable detached worktree.
 Within one candidate's transaction, all Cargo invocations share an explicit
 campaign-owned target/build directory (Cargo's supported build-dir override).
@@ -142,9 +204,12 @@ New submissions must use nightly.
 Lint-only jobs are FIFO. Issue-mode pending jobs are ranked by the number
 of distinct unfinished transitive dependants, with FIFO ties. An interrupted
 running job is retried first; an active validation is never preempted.
-Priorities are recomputed from the live DAG and published receipts at each
-job boundary, so recovering a key prerequisite does not send it to the
-back of an unrelated queue. It incorporates the latest target, reuses the accepted tip's
+Priorities are recomputed from the live dependency graph and published
+receipts at each job boundary, so recovering a key prerequisite does not
+send it to the back of an unrelated queue. A submitted issue with unmet
+publication prerequisites remains queued, including an interrupted job.
+Published receipts are terminal, not retroactively invalidated by a later
+coordination link. It incorporates the latest target, reuses the accepted tip's
 cached lint inventory, scans the exact candidate once, checks scope and
 lint delta, and runs the authoritative nightly formatting/Clippy/source-policy
 inventory followed by nightly shared and focused regressions. No duplicate
