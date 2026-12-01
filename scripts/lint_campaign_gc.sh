@@ -20,6 +20,28 @@ campaign_pr_refs() {
     esac
     gh pr list -R "${slug%.git}" --state open --limit 500 --json headRefName --jq '.[].headRefName'
 }
+# An out-of-band ref deletion can leave an expired linked worktree with
+# an unresolved symbolic HEAD. Recover only the last exact commit from its
+# own reflog, and only if both index and filesystem still match that commit.
+# Missing/unreadable reflogs and dirty worktrees are retained for recovery;
+# never abort the whole sweep.
+expired_worktree_revision() {
+    local path=$1 revision log untracked
+    if revision=$(git -C "$path" rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
+        printf '%s\n' "$revision"
+        return
+    fi
+    log=$(git -C "$path" rev-parse --path-format=absolute --git-path logs/HEAD) || return
+    [[ -f "$log" ]] || return 1
+    revision=$(awk 'END {print $2}' "$log") || return
+    [[ "$revision" =~ ^[0-9a-f]{40}$ || "$revision" =~ ^[0-9a-f]{64}$ ]] || return 1
+    [[ $(git_repo rev-parse --verify "$revision^{commit}" 2>/dev/null) == "$revision" ]] || return 1
+    git -C "$path" diff --cached --quiet "$revision" -- || return
+    git -C "$path" diff --quiet -- || return
+    untracked=$(git -C "$path" ls-files --others --exclude-standard) || return
+    [[ -z "$untracked" ]] || return 1
+    printf '%s\n' "$revision"
+}
 # Explicit extra branches are for coordinator-reviewed historical references.
 # Ordinary sweeps only collect the namespace owned by this campaign.
 reconcile_campaign_refs() (
@@ -126,9 +148,22 @@ reconcile_campaign_refs() (
         [[ -z ${protected_refs[$branch]:-} && -d "$path" && "$path" == "$workroot/"* ]] || continue
         current=$(git -C "$path" symbolic-ref --short HEAD 2>/dev/null || true)
         [[ "$current" == "$branch" ]] || continue
-        local_sha=$(git -C "$path" rev-parse HEAD)
+        if ! local_sha=$(expired_worktree_revision "$path"); then
+            say "retaining expired worktree with unresolved or dirty HEAD: $path"
+            continue
+        fi
         if git_repo merge-base --is-ancestor "$local_sha" "$tip" || { [[ -n "$archive_sha" ]] && git_repo merge-base --is-ancestor "$local_sha" "$archive_sha"; }; then
-            [[ -z $(git -C "$path" status --porcelain --untracked-files=all) ]] || continue
+            # Restore a missing branch only after proving its exact commit
+            # is durable. Compare-and-swap prevents overwriting another ref.
+            if ! git -C "$path" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1; then
+                local zero
+                printf -v zero '%0*d' "${#local_sha}" 0
+                git_repo update-ref "refs/heads/$branch" "$local_sha" "$zero" || continue
+            fi
+            local status
+            status=$(git -C "$path" status --porcelain --untracked-files=all) || continue
+            [[ -z "$status" ]] || continue
+            [[ $(git -C "$path" rev-parse --verify 'HEAD^{commit}') == "$local_sha" ]] || continue
             git_repo worktree remove "$path" || continue
             git_repo update-ref -d "refs/heads/$branch" "$local_sha" || true
         fi
