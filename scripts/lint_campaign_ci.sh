@@ -97,7 +97,7 @@ for kind in source-quality clone-regression quarantine strict-rust rust-sccache;
                 materialize "$skills_repo" "$ref" "$gate"
                 # The strict workflow has its own immutable shared-action pin.
                 shared_ref=$(sed -nE 's|^[[:space:]]*uses: codeandsolder/ci-workflows/\.github/actions/resolve-rust-toolchain@([0-9a-f]{40}).*$|\1|p' "$gate/.github/workflows/strict-rust.yml")
-                for action in workflow-concurrency-policy rust-ci-sccache-policy rust-dependency-quality; do
+                for action in workflow-concurrency-policy rust-ci-sccache-policy; do
                     action_ref=$(sed -nE "s|^[[:space:]]*uses: codeandsolder/ci-workflows/\\.github/actions/$action@([0-9a-f]{40}).*$|\\1|p" "$gate/.github/workflows/strict-rust.yml")
                     [[ "$action_ref" == "$shared_ref" ]] || { echo "unsupported mixed strict policy pins: $action" >&2; exit 2; }
                 done
@@ -112,12 +112,24 @@ for kind in source-quality clone-regression quarantine strict-rust rust-sccache;
                 directory=$(jq -r '.options["working-directory"] // "."' <<<"$entry")
                 args=$(jq -r '.options["cargo-args"] // "--locked --workspace --all-targets"' <<<"$entry")
                 panics=$(jq -r '.options["allow-test-panics"] // false' <<<"$entry")
-                RUST_SKILLS2_WORKING_DIRECTORY="$directory" RUST_SKILLS2_CARGO_ARGS="$args" \
-                    RUST_SKILLS2_ALLOW_TEST_PANICS="$panics" bash "$gate/scripts/strict_clippy.sh" --toolchain "$actual"
-                # The mandatory consolidation scan uses the same pinned
-                # installer, scanner invocation and classifier as Actions.
-                dep="$shared/.github/actions/rust-dependency-quality"
-                if [[ -f "$dep/install-anoint.mjs" ]]; then
+                # Resolve the dependency gate from the pinned workflow itself.
+                # A reusable metadata job has its own compiler pin, while an
+                # inline composite uses the strict job's caller compiler.
+                dependency_ref=$(sed -nE 's|^[[:space:]]*uses: codeandsolder/ci-workflows/\.github/workflows/rust-dependency-gate\.yml@([0-9a-f]{40}).*$|\1|p' "$gate/.github/workflows/strict-rust.yml")
+                inline_ref=$(sed -nE 's|^[[:space:]]*uses: codeandsolder/ci-workflows/\.github/actions/rust-dependency-quality@([0-9a-f]{40}).*$|\1|p' "$gate/.github/workflows/strict-rust.yml")
+                (
+                    if [[ -n "$dependency_ref" && -z "$inline_ref" ]]; then
+                        run_shared "$dependency_ref"
+                        metadata_channel=$(node "$shared/.github/actions/resolve-rust-toolchain/select.mjs" resolve routine "" "$shared")
+                        rustc "+$metadata_channel" --version
+                        export RUSTUP_TOOLCHAIN="$metadata_channel"
+                    elif [[ -n "$inline_ref" && -z "$dependency_ref" ]]; then
+                        run_shared "$inline_ref"
+                    else
+                        echo "unsupported or ambiguous pinned dependency gate" >&2
+                        exit 2
+                    fi
+                    dep="$shared/.github/actions/rust-dependency-quality"
                     output="$scratch/anoint-output"
                     : >"$output"
                     GITHUB_OUTPUT="$output" node "$dep/install-anoint.mjs"
@@ -125,10 +137,9 @@ for kind in source-quality clone-regression quarantine strict-rust rust-sccache;
                     [[ -x "$binary" ]]
                     DEPENDENCY_DIRECTORIES="$(jq -cn --arg d "$directory" '[$d]')" \
                         DEPENDENCY_ANOINT_BINARY="$binary" node "$dep/run.mjs"
-                else
-                    echo "unsupported pinned dependency-gate implementation" >&2
-                    exit 2
-                fi
+                ) || exit
+                RUST_SKILLS2_WORKING_DIRECTORY="$directory" RUST_SKILLS2_CARGO_ARGS="$args" \
+                    RUST_SKILLS2_ALLOW_TEST_PANICS="$panics" bash "$gate/scripts/strict_clippy.sh" --toolchain "$actual"
                 ;;
             source-quality)
                 run_shared "$ref"

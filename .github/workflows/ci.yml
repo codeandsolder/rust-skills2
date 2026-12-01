@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   dependency-scan:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@e729629bbe50587a859aecc7da8d606878490e88 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@370f89b231df242bb935485146923ed461321275 # main
     with:
       working-directories: '["checks","checks/ci-tool","checks/nightly","policy-wasm","skill-pack"]'
 
@@ -31,11 +31,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Enforce PR workflow supersession across all caller workflows
-        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@370f89b231df242bb935485146923ed461321275 # main
 
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@370f89b231df242bb935485146923ed461321275 # main
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.compiler.outputs.channel }}
@@ -43,7 +43,7 @@ jobs:
           components: clippy,rustfmt
       - name: Setup mandatory sccache
         id: cache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@370f89b231df242bb935485146923ed461321275 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
@@ -93,11 +93,11 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always() && steps.cache.outcome == 'success'
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@370f89b231df242bb935485146923ed461321275 # main
 
   cargo-release-age:
     if: github.event_name == 'pull_request'
-    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@e729629bbe50587a859aecc7da8d606878490e88 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@370f89b231df242bb935485146923ed461321275 # main
 
   portable-source-policy:
     name: Portable source policy (${{ matrix.os }})
@@ -113,13 +113,13 @@ jobs:
           persist-credentials: false
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@370f89b231df242bb935485146923ed461321275 # main
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.compiler.outputs.channel }}
           components: clippy
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@370f89b231df242bb935485146923ed461321275 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
@@ -139,7 +139,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@370f89b231df242bb935485146923ed461321275 # main
 
   strict-gate-self-test:
     name: Strict reusable gate self-test
@@ -152,7 +152,7 @@ jobs:
 
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@370f89b231df242bb935485146923ed461321275 # main
 
       - name: Source-only lint policy action accepts generated-boundary fixture
         uses: ./.github/actions/source-lint-policy
@@ -280,7 +280,7 @@ jobs:
           echo "Python gate correctly rejected a ty violation"
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@370f89b231df242bb935485146923ed461321275 # main
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
@@ -729,5 +729,5 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@e729629bbe50587a859aecc7da8d606878490e88 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@370f89b231df242bb935485146923ed461321275 # main
 
