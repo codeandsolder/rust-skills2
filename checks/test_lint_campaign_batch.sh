@@ -6,7 +6,7 @@ tool="$SKILLS/scripts/lint_campaign.sh"
 tmp=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-campaign-batches.XXXXXX")
 cleanup() {
     local rc=$?
-    if ((rc!=0)); then
+    if ((rc!=0)) && [[ -d "$tmp/state" ]]; then
         find "$tmp/state" -type f \( -name 'validation.log' -o -name '*.gate.log' -o -name 'queue-*.log' \) -print |
             while IFS= read -r log; do printf '\n== %s ==\n' "$log"; tail -40 "$log"; done
     fi
