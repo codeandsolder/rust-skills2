@@ -407,6 +407,7 @@ jobs:
       - name: Explicit strict package rejects unwrap
         shell: bash
         env:
+          CARGO_TERM_COLOR: never
           RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-workspace-overrides-blocked
           RUST_SKILLS2_CARGO_ARGS: "--locked --package strict-member --all-targets"
           RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
@@ -418,7 +419,13 @@ jobs:
           fi
           printf '%s\n' "$output"
           [[ "$output" == *'used `unwrap()` on a `Result` value'* ]]
-          [[ $(printf '%s\n' "$output" | rg -c '^rust-skills2: cargo .* clippy ') == 1 ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Test panic opt-in still rejects production expect
         shell: bash
@@ -453,6 +460,7 @@ jobs:
       - name: Test panic opt-in retains style safety and expectation lints
         shell: bash
         env:
+          CARGO_TERM_COLOR: never
           RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-test-correctness-blocked
           RUST_SKILLS2_CARGO_ARGS: "--locked --test other_policy"
           RUST_SKILLS2_ALLOW_TEST_PANICS: "true"
@@ -468,7 +476,13 @@ jobs:
           [[ "$output" == *'clippy::undocumented-unsafe-blocks'* ]]
           [[ "$output" == *'clippy::missing-safety-doc'* ]]
           [[ "$output" == *'unfulfilled-lint-expectations'* ]]
-          [[ $(printf '%s\n' "$output" | rg -c '^rust-skills2: cargo .* clippy ') == 1 ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Reasoned large-enum performance tradeoff may stay inline
         uses: ./.github/actions/rust-strict
