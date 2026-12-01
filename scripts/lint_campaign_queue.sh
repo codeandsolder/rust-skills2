@@ -3,14 +3,72 @@
 # These functions are sourced by lint_campaign.sh; its shared state is initialized there.
 # shellcheck disable=SC2154
 queue_records() {
+    local directory=${1:-$state}
     local -a records
+    [[ -d "$directory/queue" ]] || { printf 'Missing queue: %s\n' "$directory" >&2; return 1; }
     shopt -s nullglob
-    records=("$state/queue/"*.json)
+    records=("$directory/queue/"*.json)
     if (("${#records[@]}")); then jq -s '.' "${records[@]}"; else printf '[]\n'; fi
 }
-# Caller holds claims.lock. Retry an interrupted running job first.
-# In issue campaigns rank pending jobs by unique unfinished transitive
-# dependants, then FIFO. Lint-only campaigns retain their FIFO policy.
+
+configured_coordinator() {
+    local configuration="$state/config.json"
+    if [[ -f "$configuration" ]]; then
+        jq -er '.coordinator // ""' "$configuration"
+    fi
+}
+
+queue_snapshot() {
+    local name=$1 directory=$2
+    queue_records "$directory" | jq -c --arg name "$name" --slurpfile tasks "$directory/issues.json" '
+        {name: $name, tasks: $tasks[0],
+         queue: [ .[] | select(.status == "pending" or .status == "running"
+             or .status == "staging" or .status == "failed" or .status == "published")
+             | {job, issue, status} ]}'
+}
+
+# Read each atomic manifest and receipt once. The registry is read as one
+# document; never acquire its lock while the caller holds claims.lock.
+# Publication rechecks under the registry lock after the expensive gate.
+queue_plan() {
+    local coordinator specification current gates entry name directory entries
+    if (($#)); then coordinator=$1
+    else coordinator=$(configured_coordinator) || return 1
+    fi
+    if [[ -z "$coordinator" ]]; then
+        queue_snapshot local "$state" |
+            jq -s --arg current local --argjson gates '[]' -f "$SKILLS/scripts/lint_campaign_plan.jq"
+        return
+    fi
+    specification=$(jq -ce '
+        def identifier: type == "string" and length > 0 and (contains("#") | not);
+        def reference: type == "string" and test("^[^#]+#[1-9][0-9]*$");
+        if (.repositories | type == "object" and length > 0)
+            and all(.repositories | to_entries[];
+                (.key | identifier) and (.value.state | type == "string" and startswith("/")))
+            and ([.repositories[].state] | length == (unique | length))
+            and (.external_gates | type == "array" and all(.[];
+                (.issue | reference) and (.requires | type == "array" and all(.[]; reference))))
+        then . else error("invalid campaign coordinator registry") end' "$coordinator") || return 1
+    current=$(jq -er --arg state "$state" '
+        .repositories | to_entries[] | select(.value.state == $state) | .key' <<<"$specification") || {
+        printf 'Campaign state is not registered: %s\n' "$state" >&2
+        return 1
+    }
+    gates=$(jq -c '.external_gates' <<<"$specification") || return 1
+    entries=$(jq -c '.repositories | to_entries[]' <<<"$specification") || return 1
+    (
+        while IFS= read -r entry; do
+            name=$(jq -er .key <<<"$entry") || exit 1
+            directory=$(jq -er .value.state <<<"$entry") || exit 1
+            queue_snapshot "$name" "$directory" || exit 1
+        done <<<"$entries"
+    ) | jq -s --arg current "$current" --argjson gates "$gates" -f "$SKILLS/scripts/lint_campaign_plan.jq"
+}
+
+# Caller holds claims.lock. Retry an eligible interrupted running job first.
+# Pending issue jobs are ranked by unique unfinished transitive dependants,
+# including other registered repositories; lint-only campaigns remain FIFO.
 next_validation_job() {
     if [[ ! -f "$state/issues.json" ]]; then
         queue_records | jq -r '
@@ -18,22 +76,51 @@ next_validation_job() {
           | sort_by((.status!="running"),.job) | .[0].job // empty'
         return
     fi
-    queue_records | jq -r --slurpfile tasks "$state/issues.json" '
-      . as $queue |
-      [$queue[] | select(.status=="published") | .issue] as $done |
-      # The validated manifest is topologically ordered. Deduplicate each
-      # ancestor set so diamonds are not counted multiple times.
-      (reduce $tasks[0][] as $task ({};
-        . as $known | .[$task.id] =
-          ([$task.depends[] as $dep | $dep, $known[$dep][]] | unique)
-      )) as $ancestors |
-      (reduce ($tasks[0][] | select(.id as $id | ($done|index($id))==null)) as $task ({};
-        reduce $ancestors[$task.id][] as $ancestor (.;
-          .[$ancestor] = ((.[$ancestor] // 0) + 1))
-      )) as $impact |
-      map(select(.status=="pending" or .status=="running")) |
-      sort_by((.status!="running"), -($impact[.issue] // 0), .job) |
-      .[0].job // empty'
+    queue_plan | jq -r '.next // empty'
+}
+
+# Hold the coordinator's shared lock only around the final prerequisite
+# check and push. Registry writers take its exclusive lock before amending
+# manifests/gates. No claims lock is held here, avoiding lock inversion.
+lock_publication_gates() {
+    local job=$1 coordinator
+    [[ -f "$state/issues.json" ]] || return 0
+    coordinator=$(configured_coordinator) || return 1
+    if [[ -n "$coordinator" ]]; then
+        exec {publication_fd}>"$(dirname "$coordinator")/registry.lock"
+        flock -s "$publication_fd" || return 1
+    fi
+    if ! queue_plan "$coordinator" | jq -e --arg job "$job" '
+        .campaign as $current |
+        any(.jobs[]; .campaign == $current and .job == $job
+            and .waiting_for == [] and .status == "running")' >/dev/null; then
+        touch "$state/logs/queue-$job.blocked"
+        die "publication prerequisites are no longer satisfied"
+    fi
+}
+
+unlock_publication_gates() {
+    if [[ -n "${publication_fd:-}" ]]; then
+        flock -u "$publication_fd"
+        exec {publication_fd}>&-
+    fi
+}
+
+# Association changes are explicit and use the existing campaign config.
+# The coordinator remains the authoritative source of cross-repo gates.
+associate_coordinator() {
+    local coordinator
+    [[ -f "$state/issues.json" ]] || die "coordinate requires an issue campaign"
+    coordinator=$(realpath -e -- "$1")
+    [[ -f "$coordinator" ]] || die "coordinator must be a regular registry file"
+    validator_lock
+    lock_claims
+    queue_plan "$coordinator" >/dev/null || die "invalid coordinator association"
+    jq --arg coordinator "$coordinator" '.coordinator=$coordinator' "$config" >"$config.tmp"
+    mv -- "$config.tmp" "$config"
+    unlock_claims
+    validator_unlock
+    say "associated campaign with coordinator $coordinator"
 }
 reserved_queue() {
     queue_records | jq -c '[.[] | select(.status=="staging" or .status=="pending" or .status=="running" or .status=="failed") | .files[]]'
@@ -178,6 +265,9 @@ validate_job() {
         fi
         git_work diff --no-color -U0 "$tip" "$revision" >"$state/logs/$revision.patch"
         validate "$revision" "$tip"
+        # Admission can change during the regression gate. Recheck under
+        # the coordinator lock before making the candidate visible.
+        lock_publication_gates "$job"
         # The sole validator is the only campaign writer. Never force-push.
         if ! git_work push origin "$revision:refs/heads/$target"; then
             if [[ "$(remote_tip)" != "$tip" ]]; then
@@ -185,6 +275,7 @@ validate_job() {
             fi
             die "target publication failed"
         fi
+        unlock_publication_gates
     fi
     printf '%s\n' "$revision" >"$state/queue/$job.merged.tmp"
     mv "$state/queue/$job.merged.tmp" "$state/queue/$job.merged"
@@ -231,7 +322,7 @@ drain_queue() {
             return
         fi
         record="$state/queue/$job.json"
-        rm -f "$state/logs/queue-$job.conflict.json" "$state/logs/queue-$job.retry"
+        rm -f "$state/logs/queue-$job.conflict.json" "$state/logs/queue-$job.retry" "$state/logs/queue-$job.blocked"
         queue_update "$record" running "validating against latest target"
         unlock_claims
         # A continuously populated queue must not starve issue closure or
@@ -259,6 +350,8 @@ drain_queue() {
         lock_claims
         if ((rc==0)); then
             queue_update "$record" published "$(cat "$state/queue/$job.merged")"
+        elif [[ -f "$state/logs/queue-$job.blocked" ]]; then
+            queue_update "$record" pending "publication prerequisites changed; waiting for dependencies"
         elif [[ -f "$state/logs/queue-$job.retry" ]]; then
             queue_update "$record" pending "target advanced during publication; retry on latest main"
         elif [[ -f "$state/logs/queue-$job.conflict.json" ]]; then

@@ -12,6 +12,8 @@ Usage:
   lint_campaign.sh init-issues STATE TARGET WORKTREE_ROOT MANIFEST [SMOKE_COMMAND]
   lint_campaign.sh claim-issue STATE WORKER [ISSUE_ID]
   lint_campaign.sh issues STATE
+  lint_campaign.sh coordinate STATE REGISTRY
+  lint_campaign.sh queue-plan STATE
   lint_campaign.sh amend-issues STATE MANIFEST
   lint_campaign.sh refresh STATE
   lint_campaign.sh status STATE
@@ -111,7 +113,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_ci_provider.txt scripts/lint_campaign_queue.sh scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_ci_provider.txt scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -499,6 +501,15 @@ case "$action" in
         rm -f "$state/migrating"
         unlock_claims
         say "upgraded campaign in place; claims preserved"
+        ;;
+    coordinate)
+        [[ $# == 1 ]] || die "coordinate requires REGISTRY"
+        check_tools
+        associate_coordinator "$1"
+        ;;
+    queue-plan)
+        [[ $# == 0 && -f "$state/issues.json" ]] || die "queue-plan requires an issue campaign"
+        queue_plan
         ;;
     issues)
         [[ $# -eq 0 && -f "$state/issues.json" ]] || die "issues requires an issue campaign"
