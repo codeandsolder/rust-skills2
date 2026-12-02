@@ -73,6 +73,6 @@ if run_gate '-p explicit' >"$tmp/unreachable.log" 2>&1; then
     echo 'unreachable public declaration unexpectedly accepted' >&2
     exit 1
 fi
-[[ $(<"$tmp/unreachable.log") == *'unreachable-pub'* || $(<"$tmp/unreachable.log") == *'unreachable_pub'* ]]
+[[ $(<"$tmp/unreachable.log") == *'unreachable `pub` item'* ]]
 echo 'Single-pass visibility policy: explicit, standard, mixed, split plan, and unreachable rejection passed.'
 
