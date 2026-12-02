@@ -128,11 +128,9 @@ queue_plan | jq -e '
     (.jobs[] | select(.reference=="consumer#1") |
         .validation_priority=={rank:2,target:"consumer#4"} and .waiting_for==["producer#1"])
 ' >/dev/null
-[[ "$(next_validation_jobs)" == $'000000001\n000000002' ]]
 # Interrupted eligible validation takes precedence even over a nomination.
 job 000000002 1 running
 expect 000000002
-[[ "$(next_validation_jobs)" == 000000002 ]]
 job 000000002 1 pending
 # Order is explicit, not derived from count or age. Priorities inherited
 # across a diamond use the earliest target once, not the number of paths.

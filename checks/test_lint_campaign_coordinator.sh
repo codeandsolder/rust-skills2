@@ -70,8 +70,8 @@ run consumer drain
 [[ $(git --git-dir="$tmp/consumer.git" show main:README.md) == $'initial\nworker 1' ]]
 [[ ! -e "$tmp/consumer-state/logs/queue-000000001.blocked" ]]
 # The actual validator must honor an explicit zero-impact nomination,
-# not just expose a sorted preview. Distinct oracle identities prevent
-# batching, so the two focused receipts prove real publication order.
+# not just expose a sorted preview. The two focused receipts prove real
+# publication order.
 repo="$tmp/producer"
 git -C "$repo" fetch -q origin main
 git -C "$repo" reset -q --hard origin/main
