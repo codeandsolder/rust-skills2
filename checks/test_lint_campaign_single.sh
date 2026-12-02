@@ -3,7 +3,7 @@
 set -euo pipefail
 SKILLS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 tool="$SKILLS/scripts/lint_campaign.sh"
-tmp=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-campaign-batches.XXXXXX")
+tmp=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-campaign-single.XXXXXX")
 cleanup() {
     local rc=$?
     if ((rc!=0)) && [[ -d "$tmp/state" ]]; then
@@ -22,7 +22,7 @@ git -C "$repo" remote add origin "$tmp/origin.git"
 mkdir "$repo/src"
 cat >"$repo/Cargo.toml" <<'TOML'
 [package]
-name = "batch-fixture"
+name = "single-fixture"
 version = "0.1.0"
 edition = "2024"
 TOML
@@ -81,40 +81,36 @@ claim_edit 2 second.md second
 claim_edit 3 overlap.md $'changed top\nmiddle one\nmiddle two\nmiddle three\nmiddle four\nbottom'
 claim_edit 4 overlap.md $'top\nmiddle one\nmiddle two\nmiddle three\nmiddle four\nchanged bottom'
 for issue in 1 2 3 4; do
-    submit "$issue" "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test \"\$(<first.md)\" = first && test \"\$(<second.md)\" = second && printf '%s\n' '$issue' >>'$tmp/focused.log'"
+    submit "$issue" "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test \"\$(<first.md)\" = first && printf '%s\n' '$issue' >>'$tmp/focused.log'"
 done
 run drain
-[[ $(gate_count) == 1 ]]
+[[ $(gate_count) == 4 ]]
 [[ $(<"$tmp/focused.log") == $'1\n2\n3\n4' ]]
 tip=$(git --git-dir="$tmp/origin.git" rev-parse main)
 for issue in 1 2 3 4; do
-    [[ $(status "$issue") == published && $(accepted "$issue") == "$tip" ]]
+    [[ $(status "$issue") == published ]]
+    git --git-dir="$tmp/origin.git" merge-base --is-ancestor "$(accepted "$issue")" "$tip"
 done
 [[ $(git --git-dir="$tmp/origin.git" show main:overlap.md) == $'changed top\nmiddle one\nmiddle two\nmiddle three\nmiddle four\nchanged bottom' ]]
 [[ ! -d "$state/build/validator" ]]
-# Simulate a crash after the push and some receipts, before journal
-# finalization. Replay must not execute another gate or change the receipt.
-journal=$(find "$state/batches" -mindepth 1 -maxdepth 1 -type d)
-test -f "$journal/qualified.json"
-test -f "$journal/accepted.json"
-rm "$journal/finalized" "$state/queue/000000003.merged"
-for job in 000000003 000000004; do
-    jq '.status="running"|.detail="interrupted"' "$state/queue/$job.json" >"$state/queue/$job.tmp"
-    mv "$state/queue/$job.tmp" "$state/queue/$job.json"
-done
+[[ $(accepted 1) != "$(accepted 2)" && $(accepted 2) != "$(accepted 3)" && $(accepted 3) != "$(accepted 4)" ]]
+# Recover an interrupted single receipt without running a new gate.
+rm "$state/queue/000000003.merged"
+jq '.status="running"|.detail="interrupted"' "$state/queue/000000003.json" >"$state/queue/000000003.tmp"
+mv "$state/queue/000000003.tmp" "$state/queue/000000003.json"
 run drain
-[[ -f "$journal/finalized" && $(gate_count) == 1 ]]
-for issue in 3 4; do [[ $(status "$issue") == published && $(accepted "$issue") == "$tip" ]]; done
+[[ $(gate_count) == 4 && $(status 3) == published ]]
 
-# Combined gate and focused failures isolate only the failed group. The
-# good members must publish despite failures of their batch neighbours.
+# Shared and focused failures affect only their own submission.
 claim_edit 5 good.md good
 claim_edit 6 bad.md bad
 claim_edit 7 focus.md focused
 claim_edit 8 last.md last
+# shellcheck disable=SC2016
 submit 5 'test "$(<good.md)" = good'
 submit 6 'true'
 submit 7 'false'
+# shellcheck disable=SC2016
 submit 8 'test "$(<last.md)" = last'
 run drain
 [[ $(status 5) == published && $(status 6) == failed && $(status 7) == failed && $(status 8) == published ]]
@@ -127,7 +123,7 @@ for job in 000000006 000000007; do
     branch=$(jq -er .queue_branch "$state/queue/$job.json")
     [[ -n $(git -C "$repo" ls-remote --heads origin "refs/heads/$branch") ]]
 done
-# Different reference configurations cannot share a smoke transaction.
+# Distinct reference configurations are honored independently.
 claim_edit 9 oracle-one.md first-oracle
 claim_edit 10 oracle-two.md second-oracle
 NGSPICE_BIN="$tmp/one" submit 9 "test \"\$NGSPICE_BIN\" = '$tmp/one'"
@@ -136,8 +132,7 @@ run drain
 [[ $(status 9) == published && $(status 10) == published && $(gate_count) == 10 ]]
 [[ $(accepted 9) != "$(accepted 10)" ]]
 [[ $(tail -2 "$tmp/shared.log" | cut -f3) == "$tmp/one"$'\n'"$tmp/two" ]]
-# A conflicting merge fails before shared CI. Bisection publishes the
-# first member, then retains the second member's real conflict evidence.
+# A conflicting merge fails before shared CI and retains conflict evidence.
 claim_edit 11 conflict.md one
 claim_edit 12 conflict.md two
 submit 11 'true'
@@ -147,32 +142,19 @@ run drain
 jq -e '.paths==["conflict.md"]' "$state/logs/queue-000000012.conflict.json"
 [[ $(git --git-dir="$tmp/origin.git" show main:conflict.md) == one ]]
 
-# An exact qualified but unpushed combined candidate cannot release any
-# member after an interruption. Build a real local merge tree and simulate
-# the journal immediately before push, then fail both actual retry gates.
+# Interrupted jobs retry independently; unvalidated work never publishes.
 claim_edit 13 recovery-one.md one
 claim_edit 14 recovery-two.md two
 submit 13 'true'
 submit 14 'true'
 tip=$(git --git-dir="$tmp/origin.git" rev-parse main)
-journal=$(mktemp -d "$state/batches/batch.XXXXXXXX")
-git -C "$repo" fetch -q origin main
-git -C "$repo" worktree add -q --detach "$tmp/unpushed" "$tip"
 for job in 000000013 000000014; do
     record="$state/queue/$job.json"
-    git -C "$tmp/unpushed" merge --no-edit "$(jq -er .source "$record")"
     jq '.status="running"|.detail="interrupted before push"' "$record" >"$record.tmp"
     mv "$record.tmp" "$record"
 done
-candidate=$(git -C "$tmp/unpushed" rev-parse HEAD)
-jq -s --arg baseline "$tip" --arg candidate "$candidate" --arg policy "$(git -C "$SKILLS" rev-parse HEAD)" '
-    {baseline:$baseline,candidate:$candidate,target:"main",policy:$policy,
-     members:map({job,issue,source,queue_branch,focused,oracle,files})}
-' "$state/queue/000000013.json" "$state/queue/000000014.json" >"$journal/qualified.json"
-git -C "$repo" worktree remove "$tmp/unpushed"
 touch "$tmp/block-shared"
 run drain
-[[ -e "$journal/not-published" && ! -e "$journal/finalized" && ! -e "$journal/accepted.json" ]]
 [[ $(status 13) == failed && $(status 14) == failed && $(gate_count) == 13 ]]
 [[ $(git --git-dir="$tmp/origin.git" rev-parse main) == "$tip" ]]
 [[ ! -d "$state/build/validator" ]]
@@ -204,10 +186,10 @@ run drain
 [[ $(status 15) == failed && $(status 16) == published && $(gate_count) == 14 ]]
 [[ $(git --git-dir="$tmp/origin.git" show main:scoped.md) == initial ]]
 
-# A registry change during a combined focused gate prevents the whole
-# candidate publishing. The still-eligible neighbour may then run alone.
+# A registry change during a focused gate prevents that candidate
+# publishing. The still-eligible neighbour can run independently.
 registry="$tmp/coordinator.json"
-jq -n --arg state "$state" '{repositories:{batch:{state:$state}},external_gates:[]}' >"$registry"
+jq -n --arg state "$state" '{repositories:{single:{state:$state}},external_gates:[]}' >"$registry"
 run coordinate "$registry"
 cat >"$tmp/add-gate.sh" <<'GATE'
 #!/usr/bin/env bash
@@ -215,7 +197,7 @@ set -euo pipefail
 registry=$1
 exec 9>"$(dirname "$registry")/registry.lock"
 flock -x 9
-jq '.external_gates=[{issue:"batch#17",requires:["batch#19"]}]' "$registry" >"$registry.tmp"
+jq '.external_gates=[{issue:"single#17",requires:["single#19"]}]' "$registry" >"$registry.tmp"
 mv "$registry.tmp" "$registry"
 GATE
 claim_edit 17 gated.md gated
@@ -225,14 +207,14 @@ submit 18 'true'
 run drain
 [[ $(status 17) == pending && $(status 18) == published && $(gate_count) == 16 ]]
 [[ $(git --git-dir="$tmp/origin.git" show main:gated.md) == initial ]]
-run queue-plan | jq -e 'any(.jobs[]; .reference=="batch#17" and .waiting_for==["batch#19"])' >/dev/null
+run queue-plan | jq -e 'any(.jobs[]; .reference=="single#17" and .waiting_for==["single#19"])' >/dev/null
 claim_edit 19 prerequisite.md prerequisite
 submit 19 'true'
 run drain
 [[ $(status 17) == published && $(status 19) == published && $(gate_count) == 18 ]]
 
 # A moved target during successful shared/focused checks is not a source
-# failure. Revalidate the combined tree on the new baseline.
+# failure. Revalidate the candidate on the new baseline.
 git clone -q "$tmp/origin.git" "$tmp/external"
 git -C "$tmp/external" config user.name 'External writer'
 git -C "$tmp/external" config user.email 'external@example.invalid'
@@ -253,8 +235,8 @@ claim_edit 21 moved-two.md two
 submit 20 "bash '$tmp/advance.sh' '$tmp'"
 submit 21 'true'
 run drain
-[[ $(status 20) == published && $(status 21) == published && $(gate_count) == 20 ]]
-[[ $(accepted 20) == "$(accepted 21)" ]]
+[[ $(status 20) == published && $(status 21) == published && $(gate_count) == 21 ]]
+[[ $(accepted 20) != "$(accepted 21)" ]]
 [[ $(git --git-dir="$tmp/origin.git" show main:external.md) == 'external advance' ]]
 [[ ! -d "$state/build/validator" ]]
-printf 'Batched campaign validation, failure isolation and journal recovery passed.\n'
+printf 'Single campaign validation, failure isolation and interruption recovery passed.\n'

@@ -116,7 +116,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_ci_provider.txt scripts/lint_campaign_queue.sh scripts/lint_campaign_batch.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_ci_provider.txt scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -294,9 +294,8 @@ compare_inventory() {
     ' || die "lint progress/regression check failed"
 }
 validate() {
-    local revision=$1 baseline=$2 dir="$state/build/validator"
-    shift 2
-    (($# > 0)) || die "validation requires at least one focused submission"
+    local revision=$1 baseline=$2 record=$3 dir="$state/build/validator"
+    (($# == 3)) || die "validation requires exactly one focused submission"
     clean_at "$work"
     (
         cd "$work" || exit
@@ -307,7 +306,7 @@ validate() {
         trap 'rm -rf -- "$context_dir"' EXIT
         # Publication validates the merged candidate, not merely the worker's
         # branch. Every campaign runs its configured shared gate. Pass the
-        # actual comparison baseline and target branch (including fast-forward batches).
+        # actual comparison baseline and target branch.
         printf 'Shared smoke command: %s\n' "$smoke"
         started=$SECONDS
         bash -euo pipefail -c "$smoke" campaign-ci "$baseline" "$target" "$context" || exit
@@ -324,18 +323,16 @@ validate() {
             export RUSTFLAGS
             printf 'Focused native compiler flags: %s\n' "$RUSTFLAGS"
         fi
-        local record command oracle job
+        local command oracle job
         started=$SECONDS
-        for record in "$@"; do
-            command=$(jq -er .focused "$record")
-            oracle=$(jq -r '.oracle // ""' "$record")
-            job=$(jq -er .job "$record")
-            printf 'Focused queue job: %s\nWorker focused command: %s\n' "$job" "$command"
-            (
-                if [[ -n "$oracle" ]]; then export NGSPICE_BIN="$oracle"; fi
-                bash -euo pipefail -c "$command"
-            ) || exit
-        done
+        command=$(jq -er .focused "$record")
+        oracle=$(jq -r '.oracle // ""' "$record")
+        job=$(jq -er .job "$record")
+        printf 'Focused queue job: %s\nWorker focused command: %s\n' "$job" "$command"
+        (
+            if [[ -n "$oracle" ]]; then export NGSPICE_BIN="$oracle"; fi
+            bash -euo pipefail -c "$command"
+        ) || exit
         printf 'Timing: focused checks %ss\n' "$((SECONDS-started))"
     ) >"$state/logs/$revision.gate.log" 2>&1 ||
         die "regression gate failed; see $state/logs/$revision.gate.log"

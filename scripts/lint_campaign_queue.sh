@@ -91,20 +91,18 @@ next_validation_job() {
 # check and push. Registry writers take its exclusive lock before amending
 # manifests/gates. No claims lock is held here, avoiding lock inversion.
 lock_publication_gates() {
-    local coordinator jobs job
+    local coordinator job=$1
     [[ -f "$state/issues.json" ]] || return 0
-    jobs=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length>0))')
     coordinator=$(configured_coordinator) || return 1
     if [[ -n "$coordinator" ]]; then
         exec {publication_fd}>"$(dirname "$coordinator")/registry.lock"
         flock -s "$publication_fd" || return 1
     fi
-    if ! queue_plan "$coordinator" | jq -e --argjson requested "$jobs" '
+    if ! queue_plan "$coordinator" | jq -e --arg job "$job" '
         .campaign as $current | .jobs as $plan |
-        all($requested[]; . as $job |
-            any($plan[]; .campaign == $current and .job == $job
-                and .waiting_for == [] and .status == "running"))' >/dev/null; then
-        for job in "$@"; do touch "$state/logs/queue-$job.blocked"; done
+        any($plan[]; .campaign == $current and .job == $job
+            and .waiting_for == [] and .status == "running")' >/dev/null; then
+        touch "$state/logs/queue-$job.blocked"
         die "publication prerequisites are no longer satisfied"
     fi
 }
@@ -301,6 +299,11 @@ validate_job() {
     mv "$state/queue/$job.merged.tmp" "$state/queue/$job.merged"
     cleanup_submission_refs "$revision"
 }
+clear_validation_markers() {
+    local job=$1
+    rm -f -- "$state/logs/queue-$job.conflict.json" "$state/logs/queue-$job.retry" "$state/logs/queue-$job.blocked"
+}
+
 run_validation_single() {
     local job=$1 record rc
     record="$state/queue/$job.json"
@@ -342,13 +345,8 @@ run_validation_single() {
     fi
 }
 
-# shellcheck source=scripts/lint_campaign_batch.sh
-source "$SKILLS/scripts/lint_campaign_batch.sh"
-
 drain_queue() {
-    local job record tip staged old_claim original workpath source queue_ref selection
-    local -a jobs
-    recover_batch_publications
+    local job record tip staged old_claim original workpath source queue_ref
     while [[ -f "$registry" && ! -e "$state/migrating" ]]; do
         lock_claims
         expire_claims
@@ -370,7 +368,7 @@ drain_queue() {
             queue_update "$record" pending "recovered interrupted submission"
         done < <(queue_records | jq -r '.[]|select(.status=="staging")|.job')
         # A crashed running job is retried, checking ancestry before rebuilding.
-        if ! selection=$(next_validation_jobs); then
+        if ! job=$(next_validation_job); then
             unlock_claims
             say "cannot schedule validation; inspect the issue manifest and durable queue in $state"
             # A serving validator must recover after the manifest is repaired.
@@ -378,7 +376,7 @@ drain_queue() {
             [[ "$action" == serve ]] && return 0
             return 1
         fi
-        if [[ -z "$selection" ]]; then
+        if [[ -z "$job" ]]; then
             unlock_claims
             tip=$(git_repo rev-parse "refs/remotes/origin/$target")
             if [[ ( "$direct_default" != true || ! -f "$state/issues.json" ) && ! -f "$state/inventory/$tip.json" ]]; then
@@ -387,15 +385,18 @@ drain_queue() {
             reconcile_periodically
             return
         fi
-        mapfile -t jobs <<<"$selection"
-        for job in "${jobs[@]}"; do
-            record="$state/queue/$job.json"
-            clear_validation_markers "$job"
-            queue_update "$record" running "validating against latest target"
-        done
+        record="$state/queue/$job.json"
+        clear_validation_markers "$job"
+        queue_update "$record" running "validating against latest target"
         unlock_claims
         reconcile_periodically
-        run_validation_group "${jobs[@]}"
+        if [[ -e "$state/migrating" ]]; then
+            lock_claims
+            queue_update "$record" pending "campaign migration; retained submission"
+            unlock_claims
+            return
+        fi
+        run_validation_single "$job"
     done
 }
 require_empty_queue() {
