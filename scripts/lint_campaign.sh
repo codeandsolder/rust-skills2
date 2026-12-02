@@ -603,7 +603,7 @@ case "$action" in
         source=$(jq -er .source "$record")
         git_repo worktree add --quiet -b "$topic" "$work" "$source"
         jq --arg worker "$worker" --arg work "$work" --arg topic "$topic" \
-            '{worker:$worker,base,worktree:$work,branch:$topic,files,cleanup_refs,issue,issue_title}'  "$record" >"$claim.tmp"
+            '{worker:$worker,base,worktree:$work,branch:$topic,files,cleanup_refs,issue,issue_title,oracle:(.oracle // "")}'  "$record" >"$claim.tmp"
         mv "$claim.tmp" "$claim"
         queue_update "$record" recovered "reassigned to $worker"
         unlock_claims

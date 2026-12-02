@@ -150,7 +150,7 @@ next_job() {
     printf '%09d' "$n"
 }
 enqueue() {
-    local revision tip shared job record queue_branch staging
+    local revision tip shared job record queue_branch staging oracle
     revision=$(git_work rev-parse HEAD)
     tip=$(remote_tip)
     if git_repo merge-base --is-ancestor "$revision" "$tip"; then
@@ -172,8 +172,11 @@ enqueue() {
         record="$state/queue/$job.json"
         queue_branch="lint-campaign/${id:0:12}/queue-$job"
         git_repo update-ref "refs/heads/$queue_branch" "$revision" ""
+        # A recovered claim retains its original oracle unless the worker
+        # explicitly selects another (or explicitly clears the selection).
+        oracle=${NGSPICE_BIN-$(jq -r '.oracle // ""' "$claim")}
         jq --arg job "$job" --arg source "$revision" --arg branch "$queue_branch" \
-            --arg focused "$focused" --arg oracle "${NGSPICE_BIN:-}" \
+            --arg focused "$focused" --arg oracle "$oracle" \
             '. + {job:$job,source:$source,queue_branch:$branch,focused:$focused,oracle:$oracle,status:"staging",
               cleanup_refs:((.cleanup_refs // []) + [.branch,$branch] | unique),detail:""}' \
             "$claim" >"$record.tmp"

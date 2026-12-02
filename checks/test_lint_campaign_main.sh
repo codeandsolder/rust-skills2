@@ -94,28 +94,33 @@ run gc
 busy="lint-campaign/${id:0:12}/busy-abandoned"
 git -C "$repo" push -q origin "$sha:refs/heads/$busy"
 rm -f -- "$state/lifecycle-last"
-run publish active "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test -z \"\$(git ls-remote --heads origin refs/heads/$busy)\" && touch \"$tmp/collected-before-validation\"; false"
+NGSPICE_BIN="$tmp/oracle-first" run publish active "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test -z \"\$(git ls-remote --heads origin refs/heads/$busy)\" && touch \"$tmp/collected-before-validation\"; false"
 run drain
 [[ -f "$tmp/collected-before-validation" ]]
 [[ $(jq -er .status "$state/queue/000000001.json") == failed ]]
 [[ -n $(git -C "$repo" ls-remote --heads origin "refs/heads/$active") ]]
 run recover 000000001 active
+[[ $(jq -er .oracle "$state/claims/active.json") == "$tmp/oracle-first" ]]
 touch "$tmp/block-shared"
+unset NGSPICE_BIN
 run publish active 'test -f README.md'
+[[ $(jq -er .oracle "$state/queue/000000002.json") == "$tmp/oracle-first" ]]
 run drain
 [[ $(jq -er .status "$state/queue/000000002.json") == failed ]]
 [[ $(git -C "$repo" show origin/main:README.md) == initial ]]
 rm "$tmp/block-shared"
 run recover 000000002 active
 touch "$tmp/bad-context"
-run publish active "touch '$tmp/unqualified-focused'"
+NGSPICE_BIN="$tmp/oracle-replacement" run publish active "touch '$tmp/unqualified-focused'"
+[[ $(jq -er .oracle "$state/queue/000000003.json") == "$tmp/oracle-replacement" ]]
 run drain
 [[ $(jq -er .status "$state/queue/000000003.json") == failed ]]
 [[ ! -e "$tmp/unqualified-focused" ]]
 [[ $(git -C "$repo" show origin/main:README.md) == initial ]]
 rm "$tmp/bad-context"
 run recover 000000003 active
-run publish active 'test "$RUSTFLAGS" = "-C target-cpu=x86-64-v2" && test -f README.md'
+run publish active 'test "$RUSTFLAGS" = "-C target-cpu=x86-64-v2" && test -f README.md'" && test \"\$NGSPICE_BIN\" = '$tmp/oracle-replacement'"
+[[ $(jq -er .oracle "$state/queue/000000004.json") == "$tmp/oracle-replacement" ]]
 # Simulate an out-of-band invalid manifest: preserve the pending queue and
 # report failure from a one-shot drain. A serving validator must retry.
 cp "$state/issues.json" "$tmp/valid-manifest.json"
