@@ -54,7 +54,7 @@ fn lint_level(value: &toml::Value) -> Option<&str> {
 }
 
 /// Prefer explicit visibility when the selected Cargo scope already enables
-/// unreachable_pub. The opposite Clippy style rule cannot coexist with it.
+/// `unreachable_pub`. The opposite Clippy style rule cannot coexist with it.
 fn explicit_visibility(manifest: &toml::Value, workspace: &toml::Value) -> bool {
     let own = manifest.get("lints");
     let lints = if own
