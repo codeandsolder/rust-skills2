@@ -470,7 +470,7 @@ Reference these guidelines when:
 - [`lint-rustfmt-check`](rules/lint-rustfmt-check.md) - Run cargo fmt --check in CI
 - [`lint-workspace-lints`](rules/lint-workspace-lints.md) - Configure lints at workspace level for consistent enforcement
 - [`lint-cfg-check`](rules/lint-cfg-check.md) - Enable `unexpected_cfgs` and declare known cfgs to catch feature-gate typos
-- [`lint-clippy-nursery-selected`](rules/lint-clippy-nursery-selected.md) - Keep all nursery lints enabled in shared strict CI; review genuine heuristic exceptions individually and re-check group membership when the toolchain changes
+- [`lint-clippy-nursery-selected`](rules/lint-clippy-nursery-selected.md) - Keep nursery lints enabled in shared strict CI except mutually contradictory rules resolved by the central gate; review genuine heuristic exceptions individually and re-check group membership when the toolchain changes
 - [`lint-cargo-unused-features`](rules/lint-cargo-unused-features.md) - Audit unused Cargo feature flags using their actual activation graph; Cargo 1.100 and the reviewed 1.102 nightly do not recognize an `unused_features` lint
 - [`lint-dylint-custom`](rules/lint-dylint-custom.md) - Use Dylint for compiler-resolved project-specific lints when existing Clippy and simpler static checks cannot express the contract
 - [`lint-edition-2024`](rules/lint-edition-2024.md) - Use the `rust_2024_compatibility` lint group and `cargo fix --edition` to audit edition-sensitive code before switching to Rust 2024
