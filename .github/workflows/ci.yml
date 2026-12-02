@@ -362,6 +362,10 @@ jobs:
           [[ "$output" == *'suppressing clippy::deprecated_attributes_without_note would weaken suppression policy'* ]]
           [[ "$output" == *'suppressing clippy::must_use_without_reason would weaken suppression policy'* ]]
 
+      - name: Conflicting visibility rules select one coherent strict policy
+        shell: bash
+        run: bash checks/test_visibility_policy.sh "${{ steps.compiler.outputs.channel }}"
+
       - name: Passing fixture
         uses: ./.github/actions/rust-strict
         with:

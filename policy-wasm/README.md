@@ -57,6 +57,19 @@ against the bundled policy-WASI artifact; all fixture statuses and diagnostics
 are explicit, reviewed expectations.
 The original independent Python oracle was retired after freezing its decisions across every source-policy fixture. `tests/golden/source-policy.json` contains reviewed expected exit statuses, counts and diagnostics. The Rust integration test calls the real bundled policy-WASI module and rejects missing/new fixture cases. It deliberately retains the extra forbidden `#[allow]` diagnostics the old oracle omitted for invalid generated boundaries.
 
+## Visibility policy
+
+The selected Cargo package scope determines which of two mutually exclusive
+visibility policies is enforced. If any selected package enables the compiler's
+`unreachable_pub` lint in its effective local or inherited workspace lint table,
+the strict invocation denies unreachable public declarations and omits only
+Clippy's opposing `redundant_pub_crate` preference. Otherwise it keeps the
+ordinary strict Clippy groups. The guest resolves this from the same package
+selection used for test-panic policy; split compile plans preserve the decision.
+No source or caller-specific suppression is needed. The managed compiler
+regression in `checks/test_visibility_policy.sh` exercises both policies,
+including mixed scopes and an actual unreachable public item.
+
 ## Native intrinsic policy
 
 Handwritten Rust must use portable SIMD (`core::simd`/`std::simd`) or ordinary

@@ -1,12 +1,12 @@
 # lint-clippy-nursery-selected
 
-> Keep all nursery lints enabled in shared strict CI; review genuine heuristic exceptions individually and re-check group membership when the toolchain changes
+> Keep nursery lints enabled in shared strict CI except mutually contradictory rules resolved by the central gate; review genuine heuristic exceptions individually and re-check group membership when the toolchain changes
 
 ## Why It Matters
 
 Clippy's `nursery` group is explicitly opt-in: these lints are useful but may still have known limitations or evolving diagnostics. Enabling the whole group can create churn as lints change, graduate to another group, or reveal edge cases in a new toolchain.
 
-The shared strict gate deliberately denies the entire group. Correct real issues; use a narrow reasoned expectation for a genuinely suppressible false positive. Review changes when updating the selected nightly.
+The shared strict gate deliberately denies the entire group, except when an explicitly enabled compiler lint requires the opposite policy. Correct real issues; use a narrow reasoned expectation for a genuinely suppressible false positive. Review changes when updating the selected nightly.
 
 ## Shared Policy
 
@@ -18,6 +18,19 @@ nursery = { level = "deny", priority = -1 }
 The reusable strict workflow already sets this level; do not duplicate or
 weaken it in a repository's manifest. An independent project outside the
 shared policy can select individual lints after review.
+
+### Explicit visibility
+
+The Rust compiler's `unreachable_pub` lint requires declarations that are not
+externally reachable to use restricted visibility; Clippy's
+`redundant_pub_crate` recommends unrestricted visibility inside private modules.
+For an invocation selecting a package that explicitly enables
+`unreachable_pub` in its effective Cargo lints, the shared gate denies
+`unreachable_pub` and disables only the contradictory Clippy preference.
+This retains encapsulation and still detects genuinely unreachable public
+declarations. Packages outside such a selected scope retain the ordinary
+Clippy policy. Do not expose implementation modules or add per-item
+exceptions to reconcile these contradictory diagnostics.
 
 On the reviewed 1.102 nightly, the following membership is confirmed
 from the compiler inventory.
