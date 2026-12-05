@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      rustflags:
+        description: Explicit Rust flags, or auto for the shared native CPU baseline.
+        required: false
+        type: string
+        default: ""
       working-directory:
         description: Rust workspace directory relative to repository root.
         required: false
@@ -135,6 +140,21 @@ jobs:
           toolchain: ${{ steps.compiler.outputs.channel }}
           components: clippy,rustfmt
           targets: ${{ inputs.rust-targets }}
+
+      - name: Resolve native Rust flags
+        shell: bash
+        env:
+          REQUESTED_RUSTFLAGS: ${{ inputs.rustflags }}
+        run: |
+          set -euo pipefail
+          effective="$REQUESTED_RUSTFLAGS"
+          if [[ "$effective" == "auto" ]]; then
+            case "$RUNNER_ARCH" in
+              X64) effective="-C target-cpu=x86-64-v2" ;;
+              *) effective="" ;;
+            esac
+          fi
+          echo "RUSTFLAGS=$effective" >> "$GITHUB_ENV"
 
       - name: Setup mandatory sccache
         id: cache
