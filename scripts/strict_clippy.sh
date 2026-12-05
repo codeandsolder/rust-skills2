@@ -219,7 +219,7 @@ fi
 # clippy.toml may contain useful developer preferences, but it must not be able
 # to weaken the central CI policy (for example by allowing unwrap in consts).
 case "$TEST_POLICY" in
-    strict) export CLIPPY_CONF_DIR="$ACTION_DIR" ;;
+    strict) policy_file="$ACTION_DIR/clippy.toml" ;;
     relaxed)
         # Both configurations are provider-owned, stable paths visible to the
         # compiler sandbox. Only the three native test-context switches differ.
@@ -228,10 +228,14 @@ case "$TEST_POLICY" in
             echo "rust-skills2: test-panic configuration differs from canonical policy" >&2
             exit 2
         fi
-        export CLIPPY_CONF_DIR="$ACTION_DIR/test-panics"
+        policy_file="$ACTION_DIR/test-panics/clippy.toml"
         ;;
     *) echo "rust-skills2: invalid strict plan policy: $TEST_POLICY" >&2; exit 2 ;;
 esac
+# Keep provider configuration content and its execution path stable across
+# checkouts; an opaque procedural macro can observe CLIPPY_CONF_DIR literally.
+CLIPPY_CONF_DIR="$(node "$ACTION_DIR/materialize-policy.mjs" "$policy_file")"
+export CLIPPY_CONF_DIR
 echo "rust-skills2: one strict Clippy invocation (test panic policy: $TEST_POLICY)"
 if [[ "$INVENTORY" == true ]]; then
     unset CARGO_BUILD_WARNINGS
