@@ -579,7 +579,13 @@ case "$action" in
         say "validator Cargo compilation jobs: $CARGO_BUILD_JOBS (minimum 16)"
         while [[ -f "$registry" && ! -e "$state/migrating" ]]; do
             validator_lock
+            # A new drain never trusts leftovers from an interrupted process.
+            # Only adjacent candidates under this lock share their target.
+            rm -rf -- "$state/build/validator"
+            trap 'rm -rf -- "$state/build/validator"' EXIT
             drain_queue
+            rm -rf -- "$state/build/validator"
+            trap - EXIT
             validator_unlock
             [[ "$action" == serve ]] || break
             sleep 2

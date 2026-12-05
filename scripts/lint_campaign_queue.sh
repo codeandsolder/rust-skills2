@@ -304,6 +304,22 @@ clear_validation_markers() {
     rm -f -- "$state/logs/queue-$job.conflict.json" "$state/logs/queue-$job.retry" "$state/logs/queue-$job.blocked"
 }
 
+# Reuse only Cargo's own fingerprint-checked target within one locked drain.
+# Never retain job receipts, scratch or failed build output. This is a bounded
+# working directory, not a second persistent compiler cache.
+validator_finish_build() {
+    local build=$1 rc=$2 bytes
+    if ((rc!=0)) || [[ -L "$build/target" || ! -d "$build/target" ]]; then
+        rm -rf -- "$build"
+        return
+    fi
+    find "$build" -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf -- {} +
+    bytes=$(du -s -B1 -- "$build/target" | cut -f1)
+    if [[ ! "$bytes" =~ ^[0-9]+$ ]] || ((bytes>12*1024*1024*1024)); then
+        rm -rf -- "$build"
+    fi
+}
+
 run_validation_single() {
     local job=$1 record rc
     record="$state/queue/$job.json"
@@ -316,12 +332,11 @@ run_validation_single() {
         # Used by the EXIT trap below.
         # shellcheck disable=SC2034
         started=$SECONDS
-        # The validator lock is held here. No other job can use this
-        # directory; discard any leftovers from an interrupted job.
+        # The outer locked drain started clean. Only a preceding successful
+        # transaction may have left its bounded Cargo target here.
         build="$state/build/validator"
-        rm -rf -- "$build"
         mkdir -p "$build"
-        trap 'rc=$?; rm -rf -- "$build"; printf "Timing: validation transaction %ss (exit %s)\n" "$((SECONDS-started))" "$rc"' EXIT
+        trap 'rc=$?; validator_finish_build "$build" "$rc"; printf "Timing: validation transaction %ss (exit %s)\n" "$((SECONDS-started))" "$rc"' EXIT
         validate_job "$record"
     ) >>"$state/logs/queue-$job.log" 2>&1
     rc=$?

@@ -205,8 +205,10 @@ campaign-owned target/build directory (Cargo's supported build-dir override).
 This preserves fingerprints, test binaries and dependency artifacts across
 nightly inventory, smoke and focused commands, without
 disabling the host's ephemeral mode globally or bypassing managed sccache.
-The transaction deletes build output when it finishes, including failures;
-an interrupted transaction's leftover output is removed before retry.
+Within one locked queue drain, successful adjacent candidates may reuse only the
+Cargo target (up to 12 GiB allocated). Every candidate still runs its own gate;
+non-target scratch is discarded after each transaction, and a failed transaction,
+idle queue or new drain clears the entire build directory.
 Diagnostic logs and inventory receipts remain in STATE. Disposable baseline
 and final-validation directories use the same build-dir setup and cleanup.
 Stage timings are recorded in the existing gate logs. On upgrade from a

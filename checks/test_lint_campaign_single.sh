@@ -52,6 +52,14 @@ head=$(git rev-parse HEAD)
 git merge-base --is-ancestor "$1" "$head"
 [[ "$2" == main ]]
 printf '%s\t%s\t%s\n' "$1" "$head" "${NGSPICE_BIN:-}" >>"$here/shared.log"
+# Verify the previous job's target survives only successful adjacent jobs.
+case $(wc -l <"$here/shared.log") in
+    1|5|8|9|13) [[ ! -e "$CARGO_TARGET_DIR/reuse-fixture" ]] ;;
+    2|3|4|6|10) [[ -f "$CARGO_TARGET_DIR/reuse-fixture" ]] ;;
+esac
+[[ ! -e "$(dirname "$CARGO_TARGET_DIR")/transaction-scratch" ]]
+mkdir -p "$CARGO_TARGET_DIR"
+touch "$CARGO_TARGET_DIR/reuse-fixture" "$(dirname "$CARGO_TARGET_DIR")/transaction-scratch"
 [[ ! -e "$here/block-shared" && $(<bad.md) != bad ]]
 cargo +nightly test --locked --lib
 jq -cn --arg base "$1" --arg head "$head" --arg branch "$2" \
