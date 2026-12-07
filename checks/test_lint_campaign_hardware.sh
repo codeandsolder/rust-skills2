@@ -53,22 +53,29 @@ run two hardware-run same "$b" touch "$tmp/independent"
 touch "$tmp/done"
 wait "$pid"
 run two hardware-release same "$b"
-# Expiration forbids new operations but never assigns unrestored hardware.
+# An abandoned expired lease is automatically free, even without release.
 sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$a"
-run one hardware-status | jq -e 'length==1 and .[0].status=="expired"' >/dev/null
+run one hardware-status | jq -e 'length==0' >/dev/null
 reject run one hardware-run same "$a" touch "$tmp/invalid"
 [[ ! -e "$tmp/invalid" ]]
-reject run two hardware-acquire same 30 conflict Wave7
-[[ $(run one hardware-renew same "$a" 30) == "$a" ]]
-run one hardware-run same "$a" touch "$tmp/renewed"
-[[ -e "$tmp/renewed" ]]
-# A recovered or expired editor can still release after restoration.
-rm "$tmp/one-state/claims/same.json"
-run one hardware-release same "$a"
-rg -q '^released=' "$a"
-reject run one hardware-release same "$a"
+reject run one hardware-renew same "$a" 30
 c=$(run two hardware-acquire same 30 both Wave7 Wyse)
 run two hardware-status | jq -e 'length==1 and .[0].devices==["Wave7","Wyse"]' >/dev/null
+# A late release of the old receipt cannot revoke the replacement lease.
+run one hardware-release same "$a"
+run two hardware-status | jq -e --arg c "$c" 'length==1 and .[0].receipt==$c' >/dev/null
 run two hardware-release same "$c"
-run two hardware-status | jq -e 'length==0' >/dev/null
-printf 'PASS: cross-campaign exclusive hardware reservations, concurrent independent operations, renewal, expiry and restored release\n'
+# A live command is bounded by the lease deadline, not its own runtime.
+d=$(run one hardware-acquire same 30 timed Wave7)
+expiry=$(date -u -d '+3 seconds' +%Y-%m-%dT%H:%M:%SZ)
+sed -i "s/^expiry=.*/expiry=$expiry/" "$d"
+rc=0
+# shellcheck disable=SC2016
+run one hardware-run same "$d" bash -c 'sleep 30; touch "$1"' _ "$tmp/overrun" || rc=$?
+[[ $rc == 124 && ! -e "$tmp/overrun" ]]
+run one hardware-status | jq -e 'length==0' >/dev/null
+e=$(run two hardware-acquire same 30 replacement Wave7)
+run two hardware-release same "$e"
+# An abandoned editor is free to be reclaimed; no explicit hardware release needed.
+run one release same
+printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, automatic expiry, bounded execution, stale receipt isolation\n'

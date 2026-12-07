@@ -36,6 +36,19 @@ hardware_receipt() {
 hardware_unreleased() {
     [[ -f "$1" ]] && ! rg -q '^released=' "$1"
 }
+hardware_expiry() {
+    date -d "$(hardware_field "$1" expiry)" +%s
+}
+hardware_reserved() (
+    local receipt=$1 expiry fd
+    hardware_unreleased "$receipt" || exit 1
+    expiry=$(hardware_expiry "$receipt") || die "invalid hardware expiry: $receipt"
+    (( $(date +%s) >= expiry )) || exit 0
+    # A timed operation may still be terminating. Never overlap it.
+    exec {fd}>"$(dirname "$receipt")/operation.lock"
+    if flock -n "$fd"; then exit 1; fi
+    exit 0
+)
 hardware_owner() {
     hardware_receipt "$1"
     hardware_unreleased "$1" || die "hardware lease already released"
@@ -70,11 +83,11 @@ hardware_acquire() (
         die "unknown or duplicate hardware device"
     shopt -s nullglob
     for existing in "$hardware_root"/lease.*/lease.txt; do
-        hardware_unreleased "$existing" || continue
+        hardware_reserved "$existing" || continue
         list=$(hardware_field "$existing" devices) || die "invalid hardware receipt: $existing"
         for device in "$@"; do
             [[ ",$list," != *",$device,"* ]] ||
-                die "hardware $device reserved: $existing (release only after restoration)"
+                die "hardware $device reserved: $existing"
         done
     done
     directory=$(mktemp -d "$hardware_root/lease.XXXXXXXX")
@@ -95,6 +108,7 @@ hardware_renew() (
     hardware_match_claim "$receipt"
     hardware_operation_lock "$receipt"
     now=$(date +%s)
+    (( now < $(hardware_expiry "$receipt") )) || die "hardware lease expired; acquire a new lease"
     expiry=$(hardware_time "$((now+minutes*60))")
     # Keep the canonical path and original ownership; replace atomically.
     sed "s/^expiry=.*/expiry=$expiry/" "$receipt" >"$receipt.tmp"
@@ -111,28 +125,29 @@ hardware_release() (
     mv "$receipt.tmp" "$receipt"
 )
 hardware_run() (
-    local receipt=$1 expiry
+    local receipt=$1 expiry remaining
     shift
     hardware_lock
     hardware_owner "$receipt"
     hardware_match_claim "$receipt"
     hardware_operation_lock "$receipt"
-    expiry=$(date -d "$(hardware_field "$receipt" expiry)" +%s)
-    (( $(date +%s) < expiry )) || die "hardware lease expired; renew before running"
+    expiry=$(hardware_expiry "$receipt")
+    remaining=$((expiry-$(date +%s)))
+    (( remaining > 0 )) || die "hardware lease expired; acquire a new lease"
     hardware_unlock
     # Hold the operation lock across the complete command, not the global
     # allocator lock. Disjoint devices may be exercised simultaneously.
-    "$@"
+    timeout --kill-after=5s "${remaining}s" "$@"
 )
 hardware_status() (
     local receipt expiry status
     hardware_lock
     shopt -s nullglob
     for receipt in "$hardware_root"/lease.*/lease.txt; do
-        hardware_unreleased "$receipt" || continue
-        expiry=$(date -d "$(hardware_field "$receipt" expiry)" +%s)
+        hardware_reserved "$receipt" || continue
+        expiry=$(hardware_expiry "$receipt")
         status=active
-        (( $(date +%s) < expiry )) || status=expired
+        (( $(date +%s) < expiry )) || status=terminating
         jq -nc --arg receipt "$receipt" --arg status "$status" \
             --arg owner "$(hardware_field "$receipt" owner)" --arg issue "$(hardware_field "$receipt" issue)" \
             --arg campaign "$(hardware_field "$receipt" campaign)" --arg devices "$(hardware_field "$receipt" devices)" \
@@ -149,9 +164,9 @@ hardware_require_released() (
     hardware_lock
     shopt -s nullglob
     for receipt in "$hardware_root"/lease.*/lease.txt; do
-        hardware_unreleased "$receipt" || continue
+        hardware_reserved "$receipt" || continue
         [[ "$(hardware_field "$receipt" campaign)" == "$state" ]] || continue
         [[ -z "$owner" || "$(hardware_field "$receipt" owner)" == "$owner" ]] || continue
-        die "release restored hardware before ending claim or campaign: $receipt"
+        die "release active hardware before ending claim or campaign: $receipt"
     done
 )
