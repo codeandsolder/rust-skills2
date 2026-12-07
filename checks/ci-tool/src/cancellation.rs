@@ -1,6 +1,6 @@
 //! Runtime acceptance contracts generated from the documented recommended example.
 use super::{Result, invalid};
-use std::{fs, path::Path};
+use std::{fs, io::Write, path::Path};
 
 const TESTS: &str = include_str!("../templates/cancellation_tests.rs");
 
@@ -35,14 +35,15 @@ pub fn generate(root: &Path, output: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| invalid("output has no parent directory"))?;
     fs::create_dir_all(parent)?;
-    if output.exists() {
-        return Err(invalid(format!(
-            "refusing to overwrite existing runtime contract: {}",
-            output.display()
-        ))
-        .into());
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    if let Err(error) = file.write_all(generated.as_bytes()) {
+        drop(file);
+        let _ = fs::remove_file(output);
+        return Err(error.into());
     }
-    fs::write(output, generated)?;
     Ok(())
 }
 

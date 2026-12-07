@@ -234,7 +234,7 @@ case "$TEST_POLICY" in
 esac
 # Keep provider configuration content and its execution path stable across
 # checkouts; an opaque procedural macro can observe CLIPPY_CONF_DIR literally.
-CLIPPY_CONF_DIR="$(node "$ACTION_DIR/materialize-policy.mjs" "$policy_file")"
+CLIPPY_CONF_DIR="$(bash "$ACTION_DIR/materialize-policy.sh" "$policy_file")"
 export CLIPPY_CONF_DIR
 echo "rust-skills2: one strict Clippy invocation (test panic policy: $TEST_POLICY)"
 if [[ "$INVENTORY" == true ]]; then

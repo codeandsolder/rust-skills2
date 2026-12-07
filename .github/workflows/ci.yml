@@ -48,7 +48,9 @@ jobs:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
       - name: Verify mandatory dependency scan wiring
-        run: node --test checks/dependency-quality-workflow.test.mjs checks/release-licenses.test.mjs checks/materialize-clippy-policy.test.mjs
+        run: |
+          node --test checks/dependency-quality-workflow.test.mjs checks/release-licenses.test.mjs
+          bash checks/materialize-clippy-policy.test.sh
       # The exact same command contributors run locally.
       - name: Run checks
         env:
