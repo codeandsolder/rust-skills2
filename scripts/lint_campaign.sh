@@ -116,7 +116,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh scripts/lint_campaign_ci_provider.txt scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
