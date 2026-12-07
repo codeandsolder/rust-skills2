@@ -8,7 +8,12 @@ branch=$2
 skills_repo=$(realpath "$3")
 shared_repo=$(realpath "$4")
 : "${CARGO_TARGET_DIR:?isolated campaign build directory required}"
-provider_revision=$(cat "$(dirname -- "$0")/lint_campaign_ci_provider.txt")
+# The campaign runs the same exact provider as the protected strict workflow.
+# Do not create a second independently managed version pin.
+workflow="$skills_repo/.github/workflows/strict-rust.yml"
+mapfile -t provider_revisions < <(sed -nE 's#^[[:space:]]*uses:[[:space:]]*codeandsolder/ci-workflows/[^@]+@([a-f0-9]{40})[[:space:]]+\# ci-release[[:space:]]*$#\1#p' "$workflow" | sort -u)
+[[ ${#provider_revisions[@]} == 1 ]] || { echo 'Strict workflow provider pins disagree or are absent' >&2; exit 1; }
+provider_revision=${provider_revisions[0]}
 [[ "$provider_revision" =~ ^[0-9a-f]{40}$ ]]
 scratch=$(mktemp -d "$(dirname "$CARGO_TARGET_DIR")/campaign-provider.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
