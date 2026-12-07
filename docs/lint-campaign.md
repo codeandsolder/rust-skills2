@@ -405,13 +405,14 @@ until the command exits. Independent devices can be tested concurrently.
 Renew between operations with `hardware-renew STATE WORKER RECEIPT MINUTES`
 (1–120 minutes). A running operation cannot be renewed or released.
 
-An expired hardware lease **still reserves its devices**: unlike an editor
-worktree, a router can be left in a partially modified state. Renew after
-reclaiming the same issue to restore it, or release using the original worker
-identity after verified restoration. An operator may perform this recovery
-under that identity; the scheduler is a cooperative single-host allocator,
-not an access-control boundary for SSH. Release marks the original receipt
-revoked and preserves it for audit; a subsequent allocation gets a new path.
+An expired hardware lease automatically frees its devices. A timed operation
+is terminated at expiry (with a five-second forced-kill grace period); the
+operation lock prevents overlapping access while it exits. Expired receipts
+cannot be renewed or reused: acquire a new lease. Restore hardware when
+practical before releasing it; a new owner should inspect the actual device
+state. The scheduler is a cooperative single-host allocator, not a remote
+SSH access-control boundary. Release marks the original receipt revoked and
+preserves it for audit; a subsequent allocation gets a new path.
 Publishing/releasing a claim or stopping/finishing its campaign requires
-all its hardware reservations to be released. Ordinary software claims and
+its active hardware reservations to be released. Ordinary software claims and
 the serial validator are not blocked by hardware operations.
