@@ -381,3 +381,37 @@ collects obsolete refs. `gc STATE` preserves divergent checkpoints in one
 archive ref before removing stale branches. Neither archive nor previous topic
 branches are integration targets. Keep non-force pushes and branch-deletion
 protections where the GitHub plan permits them.
+
+## Physical hardware leases
+
+A coordinator registry may declare `"hardware_devices":["Wave7","Wyse"]`.
+All campaigns associated with that registry directory share a single physical
+inventory. Device names identify exclusive hardware, not worktree ownership.
+An active issue worker requests the exact devices it needs, atomically:
+
+```bash
+receipt=$("$tool" hardware-acquire "$state" agent-1 60 'DMA drain qualification' Wave7)
+"$tool" hardware-status "$state"
+"$tool" hardware-run "$state" agent-1 "$receipt" ./scripts/physical-test.sh "$receipt"
+# Restore the hardware and verify wired management/stock state as appropriate.
+"$tool" hardware-release "$state" agent-1 "$receipt"
+```
+
+A multi-device request succeeds completely or not at all. The returned absolute
+receipt path is authoritative; pass it directly to the test harness, not a copy.
+The receipt includes the issue, worker, campaign, scope, devices, start and
+expiry. Use `hardware-run` for operations: it holds the per-lease operation lock
+until the command exits. Independent devices can be tested concurrently.
+Renew between operations with `hardware-renew STATE WORKER RECEIPT MINUTES`
+(1–120 minutes). A running operation cannot be renewed or released.
+
+An expired hardware lease **still reserves its devices**: unlike an editor
+worktree, a router can be left in a partially modified state. Renew after
+reclaiming the same issue to restore it, or release using the original worker
+identity after verified restoration. An operator may perform this recovery
+under that identity; the scheduler is a cooperative single-host allocator,
+not an access-control boundary for SSH. Release marks the original receipt
+revoked and preserves it for audit; a subsequent allocation gets a new path.
+Publishing/releasing a claim or stopping/finishing its campaign requires
+all its hardware reservations to be released. Ordinary software claims and
+the serial validator are not blocked by hardware operations.
