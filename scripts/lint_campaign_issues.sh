@@ -11,6 +11,9 @@ validate_issue_manifest() {
       all(.[]; (.id | type == "string" and test("^[1-9][0-9]*$")) and
           (.title | type == "string" and length > 0) and
           (.depends | type == "array" and all(.[]; type == "string")) and
+          (if has("priority") then
+             (.priority | type == "number" and . >= 0 and . <= 1000 and floor == .)
+           else true end) and
           (.paths | type == "array" and length > 0 and all(.[]; type == "string" and length > 0))) and
       ([.[].id] | length == (unique | length)) and
       (reduce .[] as $task ({seen:[],valid:true};
@@ -67,6 +70,26 @@ issue_status() {
     '
 }
 
+# Local dependencies govern claim eligibility; external gates still govern
+# publication only. Reuse the same graph ranking as the validator.
+rank_issue_status() {
+    local plan
+    plan=$(queue_plan) || return 1
+    jq --slurpfile plans <(printf '%s\n' "$plan") '
+      $plans[0] as $plan | map(. as $task |
+          ($plan.ranking[$plan.campaign + "#" + $task.id] // {}) as $rank |
+          . + ($rank | del(.waiting_for, .cycle_blocked)))'
+}
+
+select_issue() {
+    local request=$1
+    jq -c --arg id "$request" '
+      [.[] | select(.status=="ready" and ($id=="" or .id==$id))]
+      | sort_by((.validation_priority == null), .validation_priority.rank,
+                .effective_priority, (.conflicts|length != 0), -.impact)
+      | .[0] // empty'
+}
+
 claim_issue() {
     local request=${1:-} tip i plan chosen issue title files topic path
     worker=$2
@@ -89,8 +112,8 @@ claim_issue() {
     expire_claim "$claim" "$(date +%s)"
     expire_claims
     [[ ! -e "$claim" ]] || die "worker already owns a claim"
-    plan=$(issue_status "$tip")
-    chosen=$(jq -c --arg id "$request" '[.[] | select(.status=="ready" and ($id=="" or .id==$id))] | (map(select(.conflicts|length==0))[0] // .[0] // empty)' <<<"$plan")
+    plan=$(issue_status "$tip" | rank_issue_status)
+    chosen=$(select_issue "$request" <<<"$plan")
     [[ -n "$chosen" ]] || die "no ready issue matching request; inspect issues"
     issue=$(jq -er .id <<<"$chosen")
     title=$(jq -er .title <<<"$chosen")
@@ -141,11 +164,12 @@ amend_issues() (
       if (($before|keys) - ($after|keys) | length) != 0 then error("cannot remove existing issues")
       elif any($started[]; . as $id |
           $before[$id] as $previous | $after[$id] as $next |
-          $previous != $next and
+          ($previous | del(.priority)) as $execution |
+          $execution != ($next | del(.priority)) and
           ( ($slug | length) > 0 and
             ($previous.url == null or $previous.url == "") and
             $next.url == ("https://github.com/" + $slug + "/issues/" + $id) and
-            ($previous | del(.url)) == ($next | del(.url)) | not))
+            ($previous | del(.url,.priority)) == ($next | del(.url,.priority)) | not))
       then error("cannot redefine started issues")
       else true end
     ' "$staged" >/dev/null || die "invalid live issue amendment"

@@ -225,3 +225,51 @@ state=$consumer
 expect 000000001
 state=$root
 printf 'Cross-campaign admission and priority tests passed.\n'
+
+# Numeric priority must rank new claims as well as already submitted jobs.
+# A low-priority prerequisite inherits the unfinished high-priority goal;
+# overlap only breaks ties within priority, and blocked work stays blocked.
+source "$SKILLS/scripts/lint_campaign_issues.sh"
+state="$root/numeric"
+mkdir -p "$state/queue"
+cat > "$state/issues.json" <<'JSON'
+[
+ {"id":"1","depends":[],"priority":100},
+ {"id":"2","depends":[],"priority":300},
+ {"id":"3","depends":["2"],"priority":10},
+ {"id":"4","depends":[],"priority":20},
+ {"id":"5","depends":[]}
+]
+JSON
+# Real planner over the durable task graph, with readiness/overlap obtained
+# from the claim-status model. Explicit selection still permits ready work.
+statuses='[{"id":"1","status":"ready","conflicts":[]},{"id":"2","status":"ready","conflicts":["shared.rs"]},{"id":"3","status":"blocked","conflicts":[]},{"id":"4","status":"ready","conflicts":[]},{"id":"5","status":"ready","conflicts":[]}]'
+ranked=$(rank_issue_status <<<"$statuses")
+[[ $(select_issue "" <<<"$ranked" | jq -r .id) == 2 ]]
+[[ $(select_issue 4 <<<"$ranked" | jq -r .id) == 4 ]]
+[[ -z $(select_issue 3 <<<"$ranked") ]]
+job 000000001 1 pending
+job 000000002 2 pending
+job 000000003 4 pending
+expect 000000002
+job 000000001 1 running
+expect 000000001
+job 000000001 1 pending
+# Live reprioritization of a queued task affects its next selection.
+jq 'map(if .id=="4" then .priority=0 else . end)' "$state/issues.json" > "$state/next.json"
+mv "$state/next.json" "$state/issues.json"
+expect 000000003
+ranked=$(rank_issue_status <<<"$statuses")
+[[ $(select_issue "" <<<"$ranked" | jq -r .id) == 4 ]]
+# Once a nominated goal is published it cannot boost old prerequisites.
+job 000000004 3 published
+queue_plan | jq -e '.ranking["local#2"].effective_priority == 300 and .ranking["local#5"].effective_priority == 100' >/dev/null
+# Invalid numeric metadata is rejected rather than silently defaulted.
+for bad in null false -1 1001 1.5 '"urgent"'; do
+    jq --argjson value "$bad" '.[0].priority=$value' "$state/issues.json" >"$state/bad.json"
+    cp "$state/issues.json" "$state/valid.json"
+    mv "$state/bad.json" "$state/issues.json"
+    if queue_plan >/dev/null 2>&1; then die "invalid numeric priority accepted: $bad"; fi
+    mv "$state/valid.json" "$state/issues.json"
+done
+printf 'Shared worker/validator numeric priority and inheritance tests passed.\n'

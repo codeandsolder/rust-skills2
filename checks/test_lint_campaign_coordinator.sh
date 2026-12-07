@@ -90,8 +90,18 @@ run producer amend-issues "$tmp/producer-extended.json"
     jq '.validation_priority=["producer#4"]' "$registry" >"$registry.tmp"
     mv "$registry.tmp" "$registry"
 ) 9>"$tmp/registry.lock"
+# The automatic claim uses the same explicit nomination as publication.
+run producer claim-issue w4 >/dev/null
+[[ $(jq -er .issue "$tmp/producer-state/claims/w4.json") == 4 ]]
+printf 'worker 4\n' >> "$tmp/producer-worktrees/w4/fourth.md"
+git -C "$tmp/producer-worktrees/w4" commit -qam worker
 prepare producer 3 third.md
-prepare producer 4 fourth.md
+# Priority is mutable scheduling metadata, even on an existing live claim.
+jq 'map(if .id=="4" then .priority=5 else . end)' "$tmp/producer-extended.json" > "$tmp/producer-reprioritized.json"
+run producer amend-issues "$tmp/producer-reprioritized.json"
+run producer issues | jq -e 'any(.[]; .id=="4" and .status=="claimed" and .effective_priority==5)' >/dev/null
+jq 'map(if .id=="4" then .paths=["README.md"] else . end)' "$tmp/producer-reprioritized.json" > "$tmp/producer-invalid.json"
+if run producer amend-issues "$tmp/producer-invalid.json"; then echo "started task scope mutation accepted" >&2; exit 1; fi
 NGSPICE_BIN="$tmp/oracle-ordinary" run producer publish w3 "printf '3\n' >> '$tmp/priority-order'"
 NGSPICE_BIN="$tmp/oracle-accelerator" run producer publish w4 "printf '4\n' >> '$tmp/priority-order'"
 run producer queue-plan | jq -e '.next=="000000004"' >/dev/null
