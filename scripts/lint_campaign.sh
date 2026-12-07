@@ -542,7 +542,7 @@ case "$action" in
         tip=$(remote_tip)
         lock_claims
         expire_claims
-        issue_status "$tip" | jq 'map(del(.files))'
+        issue_status "$tip" | rank_issue_status | jq 'map(del(.files))'
         unlock_claims
         ;;
     amend-issues)

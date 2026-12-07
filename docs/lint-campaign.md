@@ -174,7 +174,7 @@ The queue plan shows each pending, running, staging or failed job, its exact
 missing prerequisites and its number of distinct unfinished transitive
 dependants across all registered repositories. Each repository retains its
 own serial validator. Eligible interrupted jobs are retried first; other
-eligible jobs rank by explicit coordinator priority, impact, then FIFO.
+eligible jobs rank by explicit coordinator priority, effective task priority, impact, then FIFO.
 The optional ordered `validation_priority` list names distinct known issue
 references, for example a validation-infrastructure improvement whose value
 is not reflected by the numerical dependency graph. A pending job receives
@@ -183,7 +183,7 @@ actual unfinished transitive prerequisites. The plan reports the one-based
 rank and nominated target in `validation_priority` (null when unranked).
 Priority never creates dependency edges, admits a blocked job, revokes a
 publication, interrupts a running validation, or changes the shared/focused
-gates. Published nominations no longer affect ordering. Edit the registry
+gates. Published nominations no longer affect ordering. The same nomination and inheritance rank is used for automatic worker claims (external gates still only restrict publication). Edit the registry
 under its normal exclusive lock; leave the list empty or omit it when no
 explicit acceleration is needed. Unknown references or unavailable
 state fail closed. Unresolved dependency cycles and their blocked descendants
@@ -336,10 +336,17 @@ prefixes ending in / expand to tracked files at claim time.
 ```
 
 Workers use `issues STATE` to inspect readiness and `claim-issue STATE WORKER
-[ISSUE_ID]` to take the first ready task or an explicitly requested ready task.
+[ISSUE_ID]` to take the highest-priority ready task or an explicitly requested ready task.
 Only successfully published prerequisites unblock dependants. Issue IDs
 are exclusive, but file scopes may overlap; the scheduler prefers ready work
-without overlap, falling back to overlapping tasks. Extend a claim before
+without overlap within the same effective priority, then greater unfinished
+dependency impact. Each issue may set an integer `priority` from 0 (highest)
+to 1000 (lowest), default 100. An unfinished prerequisite inherits the
+highest urgency (minimum number) of its unfinished transitive dependants,
+including coordinated repositories. Explicit registry nominations outrank
+numeric priorities. `issues` and `queue-plan` report the configured
+`task_priority`, inherited `effective_priority`, and nomination rank.
+Priority never bypasses dependencies, changes scope, or preempts validation. Extend a claim before
 editing additional files to retain scope auditing. The
 same publish/results/recover protocol applies; issue submissions require a
 focused regression command. Give the issue's acceptance evidence in the
@@ -359,7 +366,7 @@ All existing IDs and started task execution definitions are retained, the DAG is
 validated, and manifest snapshots are preserved. A started task with a missing
 or empty closure URL may be enriched with the exact GitHub URL for its numeric
 issue ID and configured origin repository. This is explicit closure metadata;
-changing an existing closure URL or any other started task field is rejected.
+changing an existing closure URL or any other started task field is rejected, except priority metadata which may be changed live without altering execution definitions or claims.
 Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
 paths and target revision. `recover` merges the latest target into the recovered
 worker checkout, leaving conflicts for the worker to resolve and commit.

@@ -23,6 +23,12 @@ def cycle_blocked:
 | if ($entries | length) != ($entries | map(.key) | unique | length) then
     error("duplicate campaign issue reference")
   else . end
+| ([.[] as $campaign | $campaign.tasks[] |
+    {key: reference($campaign.name; .id), value: (if has("priority") then .priority else 100 end)}]
+    | from_entries) as $levels
+| if any($levels[]; type != "number" or . < 0 or . > 1000 or floor != .) then
+    error("task priority must be an integer from 0 to 1000")
+  else . end
 | ($entries | from_entries) as $local
 | (reduce $gates[] as $gate ($local;
     if (.[$gate.issue] == null) then error("unknown gate target: " + $gate.issue)
@@ -47,25 +53,33 @@ def cycle_blocked:
     reduce $task.value[] as $dep (.;
         .[$dep] = ((.[$dep] // []) + [$task.key])))) as $reverse
 | ($remaining | cycle_blocked) as $cycles
-| ([$receipts[] | select(.status != "published")
-    | .reference as $key
+# Calculate each unfinished task once; worker claims and publication share
+# the same priority inheritance, including cross-repository prerequisites.
+| ([$remaining | keys[] as $key
     | descendants($reverse; $key) as $dependants
     | (first($priorities | to_entries[]
         | .value as $target
         | select(($done | index($target)) == null and
             ($target == $key or ($dependants | index($target)) != null))
         | {rank: (.key + 1), target: .value}) // null) as $priority
-    | . + {waiting_for: ($graph[$key] - $done),
+    | {key: $key, value: {
+           waiting_for: ($graph[$key] - $done),
            impact: ($dependants | length),
+           task_priority: $levels[$key],
+           effective_priority: ([$key, $dependants[]] | map($levels[.]) | min),
            validation_priority: $priority,
-           cycle_blocked: ($cycles | index($key) != null)}]
+           cycle_blocked: ($cycles | index($key) != null)} }]
+    | from_entries) as $ranking
+| ([$receipts[] | select(.status != "published" and $ranking[.reference] != null)
+    | . + $ranking[.reference]]
     | sort_by((.waiting_for != []), (.status != "running"),
               (.validation_priority == null), .validation_priority.rank,
-              -.impact, .campaign, .job)) as $jobs
+              .effective_priority, -.impact, .campaign, .job)) as $jobs
 | {campaign: $current,
    cycle_blocked: $cycles,
    historical_unmet: [$done[] as $key | select(($graph[$key] - $done) != [])
        | {reference: $key, waiting_for: ($graph[$key] - $done)}],
+   ranking: $ranking,
    jobs: $jobs,
    next: ([$jobs[] | select(.campaign == $current and .waiting_for == []
        and (.status == "pending" or .status == "running"))][0].job // null)}
