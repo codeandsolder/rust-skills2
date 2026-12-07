@@ -22,8 +22,8 @@ hardware_field() {
 }
 hardware_time() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 hardware_duration() {
-    if [[ ! "$1" =~ ^[1-9][0-9]{0,2}$ ]] || (( $1 > 120 )); then
-        die "hardware lease duration must be 1–120 minutes"
+    if [[ ! "$1" =~ ^[1-9][0-9]{0,2}$ ]] || (( $1 > 30 )); then
+        die "hardware lease duration must be 1–30 minutes"
     fi
 }
 hardware_receipt() {
