@@ -29,10 +29,18 @@ for name in one two; do
 done
 reject run one hardware-acquire nobody 30 test Wave7
 reject run one hardware-acquire same 0 test Wave7
+reject run one hardware-acquire same 31 test Wave7
+reject run one hardware-acquire same 90 test Wave7
 reject run one hardware-acquire same 30 test Wave7 Wave7
 reject run one hardware-acquire same 30 test unknown
 a=$(run one hardware-acquire same 30 'device test' Wave7)
 [[ -f "$a" ]]
+reject run one hardware-renew same "$a" 31
+reject run one hardware-renew same "$a" 90
+[[ $(run one hardware-renew same "$a" 30) == "$a" ]]
+expiry=$(date -d "$(sed -n 's/^expiry=//p' "$a")" +%s)
+now=$(date +%s)
+(( expiry > now+1790 && expiry <= now+1800 ))
 run two hardware-status | jq -e 'length==1 and .[0].devices==["Wave7"] and .[0].issue=="1"' >/dev/null
 reject run two hardware-acquire same 30 both Wave7 Wyse
 # Failed multi-device reservation must not acquire its free peer.

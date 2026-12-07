@@ -390,7 +390,7 @@ inventory. Device names identify exclusive hardware, not worktree ownership.
 An active issue worker requests the exact devices it needs, atomically:
 
 ```bash
-receipt=$("$tool" hardware-acquire "$state" agent-1 60 'DMA drain qualification' Wave7)
+receipt=$("$tool" hardware-acquire "$state" agent-1 30 'DMA drain qualification' Wave7)
 "$tool" hardware-status "$state"
 "$tool" hardware-run "$state" agent-1 "$receipt" ./scripts/physical-test.sh "$receipt"
 # Restore the hardware and verify wired management/stock state as appropriate.
@@ -403,7 +403,7 @@ The receipt includes the issue, worker, campaign, scope, devices, start and
 expiry. Use `hardware-run` for operations: it holds the per-lease operation lock
 until the command exits. Independent devices can be tested concurrently.
 Renew between operations with `hardware-renew STATE WORKER RECEIPT MINUTES`
-(1–120 minutes). A running operation cannot be renewed or released.
+(1–30 minutes). A running operation cannot be renewed or released.
 
 An expired hardware lease automatically frees its devices. A timed operation
 is terminated at expiry (with a five-second forced-kill grace period); the
