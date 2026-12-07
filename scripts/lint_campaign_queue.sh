@@ -6,7 +6,14 @@ queue_records() {
     local -a records
     shopt -s nullglob
     records=("$state/queue/"*.json)
-    if (("${#records[@]}")); then jq -s '.' "${records[@]}"; else printf '[]\n'; fi
+    if (("${#records[@]}")); then
+        if [[ -f "$state/issues.json" ]]; then
+            jq -s --slurpfile tasks "$state/issues.json" '
+              ($tasks[0]|map(select(has("retired"))|.id)) as $retired |
+              map(if (.issue as $id | ($retired|index($id))!=null) and
+                  (.status=="pending" or .status=="failed") then .status="retired" else . end)' "${records[@]}"
+        else jq -s '.' "${records[@]}"; fi
+    else printf '[]\n'; fi
 }
 
 configured_coordinator() {

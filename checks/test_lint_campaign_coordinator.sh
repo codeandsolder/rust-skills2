@@ -115,3 +115,26 @@ late=$(<"$tmp/producer-state/queue/000000003.merged")
 git -C "$repo" fetch -q origin main
 git -C "$repo" merge-base --is-ancestor "$early" "$late"
 printf 'Cross-campaign real publication, explicit priority and final gate recheck passed.\n'
+# Obsolete submissions must become terminal without integrating source or
+# satisfying prerequisites. Exercise the real durable queue, not a mock.
+jq '. + [
+    {id:"5",title:"Obsolete",depends:[],paths:["third.md"],priority:0},
+    {id:"6",title:"Needed",depends:[],paths:["fourth.md"]},
+    {id:"7",title:"Consumer",depends:["6"],paths:["fourth.md"]}
+]' "$tmp/producer-reprioritized.json" > "$tmp/producer-retirement.json"
+run producer amend-issues "$tmp/producer-retirement.json"
+if run producer retire-issue 6 "obsolete"; then echo "retired required issue" >&2; exit 1; fi
+if run producer retire-issue 4 "obsolete"; then echo "retired published issue" >&2; exit 1; fi
+prepare producer 5 third.md
+if run producer retire-issue 5 "obsolete"; then echo "retired active claim" >&2; exit 1; fi
+run producer publish w5 "touch '$tmp/should-not-run'"
+old_tip=$(git --git-dir="$tmp/producer.git" rev-parse main)
+run producer retire-issue 5 "superseded by independent tests"
+run producer issues | jq -e 'any(.[]; .id=="5" and .status=="retired")' >/dev/null
+run producer queue-plan | jq -e '.next==null and (.retired|index("producer#5")!=null)' >/dev/null
+[[ $(jq -er .status "$tmp/producer-state/queue/000000005.json") == retired ]]
+if run producer claim-issue w5 5; then echo "retired issue reclaimed" >&2; exit 1; fi
+run producer drain
+[[ ! -e "$tmp/should-not-run" ]]
+[[ $(git --git-dir="$tmp/producer.git" rev-parse main) == "$old_tip" ]]
+printf 'Obsolete queued task retirement passed.\n'

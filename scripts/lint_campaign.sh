@@ -15,6 +15,7 @@ Usage:
   lint_campaign.sh coordinate STATE REGISTRY
   lint_campaign.sh queue-plan STATE
   lint_campaign.sh amend-issues STATE MANIFEST
+  lint_campaign.sh retire-issue STATE ISSUE_ID REASON
   lint_campaign.sh refresh STATE
   lint_campaign.sh status STATE
   lint_campaign.sh claim STATE WORKER [LINT_BUDGET=20] [PATH_PREFIX] [MAX_FILES=4]
@@ -549,6 +550,10 @@ case "$action" in
         [[ $# == 1 ]] || die "amend-issues requires MANIFEST"
         amend_issues "$1"
         ;;
+    retire-issue)
+        [[ $# == 2 ]] || die "retire-issue requires ISSUE_ID REASON"
+        retire_issue "$1" "$2"
+        ;;
     claim-issue)
         [[ $# -ge 1 && $# -le 2 ]] || die "claim-issue requires WORKER [ISSUE_ID]"
         claim_issue "${2:-}" "$1"
@@ -597,6 +602,9 @@ case "$action" in
         record="$state/queue/$job.json"
         lock_claims
         [[ -f "$record" && "$(jq -er .status "$record")" == failed ]] || die "job not failed"
+        if [[ -f "$state/issues.json" ]] && jq -e --arg issue "$(jq -r .issue "$record")" 'any(.[]; .id==$issue and has("retired"))' "$state/issues.json" >/dev/null; then
+            die "issue retired"
+        fi
         claim="$state/claims/$worker.json"
         expire_claim "$claim" "$(date +%s)"
         expire_claims
