@@ -34,7 +34,7 @@ hardware_receipt() {
         die "use the canonical hardware lease receipt path"
 }
 hardware_unreleased() {
-    [[ -f "$1" ]] && ! rg -q '^released=' "$1"
+    [[ -f "$1" ]] && ! hardware_field "$1" released >/dev/null
 }
 hardware_expiry() {
     date -d "$(hardware_field "$1" expiry)" +%s
@@ -45,7 +45,10 @@ hardware_reserved() (
     expiry=$(hardware_expiry "$receipt") || die "invalid hardware expiry: $receipt"
     (( $(date +%s) >= expiry )) || exit 0
     # A timed operation may still be terminating. Never overlap it.
-    exec {fd}>"$(dirname "$receipt")/operation.lock"
+    local lock
+    lock="$(dirname "$receipt")/operation.lock"
+    if [[ ! -e "$lock" ]]; then : >"$lock" || die "cannot create operation lock: $lock"; fi
+    exec {fd}<"$lock" || die "cannot open operation lock: $lock"
     if flock -n "$fd"; then exit 1; fi
     exit 0
 )
@@ -66,7 +69,10 @@ hardware_match_claim() {
         die "hardware lease belongs to a different issue"
 }
 hardware_operation_lock() {
-    exec {operation_fd}>"$(dirname "$1")/operation.lock"
+    local lock
+    lock="$(dirname "$1")/operation.lock"
+    if [[ ! -e "$lock" ]]; then : >"$lock" || die "cannot create operation lock: $lock"; fi
+    exec {operation_fd}<"$lock" || die "cannot open operation lock: $lock"
     flock -n "$operation_fd" || die "hardware operation still running"
 }
 hardware_acquire() (
@@ -97,6 +103,7 @@ hardware_acquire() (
     printf 'owner=%s\nissue=%s\ncampaign=%s\ndevices=%s\nscope=%s\nstart=%s\nexpiry=%s\n' \
         "$worker" "$issue" "$state" "$list" "$scope" "$(hardware_time "$now")" \
         "$(hardware_time "$((now+minutes*60))")" >"$directory/receipt.tmp"
+    : >"$directory/operation.lock"
     mv "$directory/receipt.tmp" "$receipt"
     printf '%s\n' "$receipt"
 )
