@@ -2,6 +2,7 @@
 pub mod ambient;
 pub mod analyzer;
 pub mod cancellation;
+pub mod contracts;
 pub mod generator;
 pub mod pins;
 use regex::Regex;

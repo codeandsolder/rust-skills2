@@ -37,14 +37,14 @@ jobs:
           persist-credentials: false
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@bf1b1f490e8d7a60578dc6e7ca1ab822607b04c0 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@78fe07926203160ffa0772648cfa2922b3b6ff93 # ci-release
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.compiler.outputs.channel }}
           targets: wasm32-wasip1
           components: clippy,rustfmt
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@bf1b1f490e8d7a60578dc6e7ca1ab822607b04c0 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@78fe07926203160ffa0772648cfa2922b3b6ff93 # ci-release
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
@@ -81,7 +81,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@bf1b1f490e8d7a60578dc6e7ca1ab822607b04c0 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@78fe07926203160ffa0772648cfa2922b3b6ff93 # ci-release
 
   portable:
     name: Portable skill package (${{ matrix.os }})
