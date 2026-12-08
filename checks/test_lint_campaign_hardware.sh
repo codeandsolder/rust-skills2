@@ -63,6 +63,7 @@ wait "$pid"
 run two hardware-release same "$b"
 # An abandoned expired lease is automatically free, even without release.
 sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$a"
+chmod a-w "$(dirname "$a")/operation.lock"
 run one hardware-status | jq -e 'length==0' >/dev/null
 reject run one hardware-run same "$a" touch "$tmp/invalid"
 [[ ! -e "$tmp/invalid" ]]
