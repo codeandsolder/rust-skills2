@@ -807,7 +807,7 @@ jobs:
     name: Promote validated policy sources
     needs: [dependency-scan, checks, portable-source-policy, strict-gate-self-test]
     if: always() && !cancelled() && needs.dependency-scan.result == 'success' && needs.checks.result == 'success' && needs.portable-source-policy.result == 'success' && needs.strict-gate-self-test.result == 'success' && github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     concurrency:
