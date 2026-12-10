@@ -131,6 +131,10 @@ associate_coordinator() {
     validator_lock
     lock_claims
     queue_plan "$coordinator" >/dev/null || die "invalid coordinator association"
+    if [[ "$coordinator" != "$(configured_coordinator)" ]]; then
+        hardware_require_released
+        hardware_require_no_holds
+    fi
     jq --arg coordinator "$coordinator" '.coordinator=$coordinator' "$config" >"$config.tmp"
     mv -- "$config.tmp" "$config"
     unlock_claims
