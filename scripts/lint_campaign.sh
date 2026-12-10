@@ -22,8 +22,12 @@ Usage:
   lint_campaign.sh heartbeat STATE WORKER
   lint_campaign.sh hardware-acquire STATE WORKER MINUTES SCOPE DEVICE...
   lint_campaign.sh hardware-status STATE
+  lint_campaign.sh hardware-waiting STATE
+  lint_campaign.sh hardware-cancel STATE WORKER
   lint_campaign.sh hardware-renew STATE WORKER RECEIPT MINUTES
   lint_campaign.sh hardware-run STATE WORKER RECEIPT COMMAND...
+  lint_campaign.sh hardware-hold STATE WORKER RECEIPT REASON DEVICE...
+  lint_campaign.sh hardware-unhold STATE WORKER RECEIPT RECOVERY_EVIDENCE DEVICE...
   lint_campaign.sh hardware-release STATE WORKER RECEIPT
   lint_campaign.sh checkpoint STATE WORKER
   lint_campaign.sh publish STATE WORKER [FOCUSED_TEST_COMMAND]  # enqueue only
@@ -748,6 +752,15 @@ case "$action" in
         [[ $# == 0 ]] || die "hardware-status takes no arguments"
         hardware_status
         ;;
+    hardware-waiting)
+        [[ $# == 0 ]] || die "hardware-waiting takes no arguments"
+        hardware_waiting
+        ;;
+    hardware-cancel)
+        [[ $# == 1 ]] || die "hardware-cancel requires WORKER"
+        load_worker "$1"
+        hardware_cancel
+        ;;
     hardware-renew)
         [[ $# == 3 ]] || die "hardware-renew requires WORKER RECEIPT MINUTES"
         load_worker "$1"; shift
@@ -757,6 +770,11 @@ case "$action" in
         [[ $# -ge 3 ]] || die "hardware-run requires WORKER RECEIPT COMMAND..."
         load_worker "$1"; shift
         hardware_run "$@"
+        ;;
+    hardware-hold|hardware-unhold)
+        [[ $# -ge 4 ]] || die "$action requires WORKER RECEIPT REASON DEVICE..."
+        load_worker "$1"; shift
+        hardware_change_hold "${action#hardware-}" "$@"
         ;;
     hardware-release)
         [[ $# == 2 ]] || die "hardware-release requires WORKER RECEIPT"
@@ -783,7 +801,9 @@ case "$action" in
         if [[ -f "$state/issues.json" ]]; then
             [[ $# == 2 && -n "$focused" && "$focused" != : ]] || die "issue submission requires focused regression command"
         fi
-        load_worker "$1"; hardware_require_released "$worker"; check_tools; clean_at "$work"
+        load_worker "$1"; hardware_require_released "$worker"
+        if [[ -f "$state/issues.json" ]]; then hardware_require_no_holds "$(hardware_issue)"; fi
+        check_tools; clean_at "$work"
         enqueue
         ;;
     release)
@@ -815,6 +835,7 @@ case "$action" in
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
         hardware_require_released
+        hardware_require_no_holds
         tip=$(remote_tip)
         printf '%s\n' "$tip" >"$state/stopped"
         if [[ -d "$workroot/.validator" ]]; then git_repo worktree remove "$workroot/.validator"; fi
@@ -836,6 +857,7 @@ case "$action" in
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
         hardware_require_released
+        hardware_require_no_holds
         require_finished_issues
         tip=$(remote_tip)
         temporary=$(mktemp -d "$workroot/.finish.XXXXXX")
