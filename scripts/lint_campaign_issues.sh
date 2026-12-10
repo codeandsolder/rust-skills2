@@ -228,6 +228,7 @@ retire_issue() (
         (.status=="published" or .status=="running" or .status=="staging"))' >/dev/null; then
         die "issue is published or in flight"
     fi
+    hardware_require_no_holds "$issue"
     plan=$(queue_plan)
     reference=$(jq -er --arg issue "$issue" '.campaign + "#" + $issue' <<<"$plan")
     jq -e --arg reference "$reference" '.ranking[$reference].impact == 0' <<<"$plan" >/dev/null ||
