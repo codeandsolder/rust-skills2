@@ -361,13 +361,13 @@ focused gate on the exact merged candidate and publishes without repeating a
 whole-workspace lint or smoke run. The actual hosted CI workflow owns the
 current strict policy and full regression suite; repair failures on main.
 Finish refuses
-while any task remains unpublished. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.
+while any task remains neither published nor explicitly retired. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.
 All existing IDs and started task execution definitions are retained, the DAG is
 validated, and manifest snapshots are preserved. A started task with a missing
 or empty closure URL may be enriched with the exact GitHub URL for its numeric
 issue ID and configured origin repository. This is explicit closure metadata;
 changing an existing closure URL or any other started task field is rejected, except priority metadata which may be changed live without altering execution definitions or claims.
-Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
+Use `retire-issue STATE ISSUE_ID REASON` for obsolete unclaimed work with no unfinished dependants. Retirement cancels queued/failed submissions without fabricating a publication receipt, preserves checkpoints for archival, and does not satisfy dependencies. Close the external issue as not planned separately. Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
 paths and target revision. `recover` merges the latest target into the recovered
 worker checkout, leaving conflicts for the worker to resolve and commit.
 Publication still checks the exact merged candidate. Lint mode remains file-exclusive.
@@ -405,7 +405,42 @@ until the command exits. Independent devices can be tested concurrently.
 Renew between operations with `hardware-renew STATE WORKER RECEIPT MINUTES`
 (1–30 minutes). A running operation cannot be renewed or released.
 
-An expired hardware lease automatically frees its devices. A timed operation
+A busy acquisition queues the exact requested device set for ten minutes.
+Retry the same request before that deadline to keep its original FIFO
+position; a different device set starts a new request. The allocator
+uses the current dependency-inherited issue priority (lower is better),
+then FIFO among equal-priority overlapping requests. Disjoint requests
+can proceed independently. Pending requests are bound to the exact
+editor claim, and are discarded on expiry or claim replacement.
+Inspect them with `hardware-waiting STATE`; abandon a request with
+`hardware-cancel STATE WORKER`. A successful acquisition removes its
+request. Active leases are never revoked early. Renewal cannot overtake
+an overlapping request of equal or higher priority, so leave sufficient
+time to restore the device before the current lease expires.
+
+When a test can leave hardware unsafe after an interrupted command, establish
+an explicit persistent hold before exposure:
+
+```bash
+"$tool" hardware-hold "$state" agent-1 "$receipt" 'DMA ownership retained' Wave7
+# Run the experiment, obtain independent recovery evidence, then:
+"$tool" hardware-unhold "$state" agent-1 "$receipt" 'cold power and stock receipt: /path/to/evidence' Wave7
+"$tool" hardware-release "$state" agent-1 "$receipt"
+```
+
+Holds survive lease expiry, release, and replacement of the issue's worker.
+Only that campaign and issue may acquire held devices. Recovery still requires
+an exclusive active lease and operation lock. Other requests overlapping a
+held device are discarded, not allowed to delay recovery; unrelated devices
+remain available. The hold and its explicit recovery evidence are retained in
+the coordinator's hardware-leases/holds.json. The scheduler records the
+operator's evidence; it does not certify physical recovery. Publication of
+the owning issue and campaign completion require all its holds cleared.
+Use hardware-status to inspect persistent holds (status held, expiry null)
+alongside active operation leases. Holding a device is never a substitute for
+a bounded lease when operating it.
+
+An expired hardware lease automatically frees devices without a persistent hold. A timed operation
 is terminated at expiry (with a five-second forced-kill grace period); the
 operation lock prevents overlapping access while it exits. Expired receipts
 cannot be renewed or reused: acquire a new lease. Restore hardware when

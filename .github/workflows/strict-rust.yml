@@ -65,7 +65,7 @@ permissions:
 jobs:
   dependency-scan:
     if: inputs.dependency-quality
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
     with:
       working-directories: ${{ format('[{0}]', toJSON(inputs.working-directory)) }}
       checkout-submodules: ${{ inputs.checkout-submodules }}
@@ -113,16 +113,16 @@ jobs:
           python-ci-paths: ${{ inputs.python-ci-paths }}
 
       - name: Enforce PR workflow supersession across all caller workflows
-        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
       - name: Enforce canonical Rust CI caching
-        uses: codeandsolder/ci-workflows/.github/actions/rust-ci-sccache-policy@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/rust-ci-sccache-policy@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           strict-ref: ${{ job.workflow_sha }}
 
       - name: Quarantine newly introduced crates.io versions across all workspaces
         if: github.event_name == 'pull_request'
-        uses: codeandsolder/ci-workflows/.github/actions/cargo-release-quarantine@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/cargo-release-quarantine@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           base-ref: ${{ github.event.pull_request.base.sha }}
           lockfile: auto
@@ -130,7 +130,7 @@ jobs:
 
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           rust-toolchain: ${{ inputs.rust-toolchain }}
 
@@ -158,13 +158,13 @@ jobs:
 
       - name: Setup mandatory sccache
         id: cache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
 
       - name: Prepare declared native build dependencies
-        uses: codeandsolder/ci-workflows/.github/actions/native-packages@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/native-packages@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           mode: ${{ github.event.repository.private && 'managed' || 'hosted' }}
           host-packages: ${{ inputs.apt-packages }}
@@ -198,4 +198,4 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always() && steps.cache.outcome == 'success'
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
