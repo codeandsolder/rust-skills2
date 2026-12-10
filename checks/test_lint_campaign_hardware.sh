@@ -16,7 +16,7 @@ for name in one two; do
     git -C "$tmp/$name" add source
     git -C "$tmp/$name" commit -qm initial
     git -C "$tmp/$name" push -q origin main
-    printf '[{"id":"1","title":"Hardware","depends":[],"paths":["source"]}]\n' >"$tmp/$name-issues.json"
+    printf '[{"id":"1","title":"Hardware","depends":[],"paths":["source"]},{"id":"2","title":"Independent","depends":[],"paths":["source"]},{"id":"3","title":"Dependent","depends":["1"],"paths":["source"]}]\n' >"$tmp/$name-issues.json"
     (cd "$tmp/$name"; bash "$tool" init-issues "$tmp/$name-state" main "$tmp/$name-worktrees" "$tmp/$name-issues.json" 'test -f source')
 done
 jq -n --arg one "$tmp/one-state" --arg two "$tmp/two-state" '
@@ -87,4 +87,105 @@ e=$(run two hardware-acquire same 30 replacement Wave7)
 run two hardware-release same "$e"
 # An abandoned editor is free to be reclaimed; no explicit hardware release needed.
 run one release same
-printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, automatic expiry, bounded execution, stale receipt isolation\n'
+# Priority is the live issue scheduler's dependency-inherited priority, not
+# a worker-provided label. Existing leases are not preempted by a request.
+jq 'map(.priority=220)' "$tmp/one-state/issues.json" >"$tmp/one-priority.json"
+jq '.[0].priority=220 | .[1].priority=0 | .[2].priority=0' "$tmp/two-state/issues.json" >"$tmp/two-priority.json"
+run one amend-issues "$tmp/one-priority.json"
+run two amend-issues "$tmp/two-priority.json"
+run one claim-issue same 1 >/dev/null
+run one claim-issue optional 2 >/dev/null
+run two claim-issue peer 2 >/dev/null
+low=$(run one hardware-acquire same 30 'optional live' Wave7)
+reject run two hardware-acquire same 30 'baseline waiting' Wave7
+run two hardware-waiting | jq -e 'length==1 and .[0].owner=="same" and .[0].priority==0 and .[0].devices==["Wave7"]' >/dev/null
+first=$(run two hardware-waiting | jq -er '.[0].requested_at')
+reject run two hardware-acquire same 30 'baseline retry' Wave7
+[[ $(run two hardware-waiting | jq -er '.[0].requested_at') == "$first" ]]
+# A second baseline worker cannot jump the FIFO queue on the same device.
+reject run two hardware-acquire peer 30 'equal priority' Wave7
+# A low-priority worker can still operate on another device.
+other=$(run one hardware-acquire optional 30 'disjoint optional' Wyse)
+run one hardware-run same "$low" touch "$tmp/active-unchanged"
+[[ -e "$tmp/active-unchanged" ]]
+before=$(sed -n 's/^expiry=//p' "$low")
+reject run one hardware-renew same "$low" 30
+[[ $(sed -n 's/^expiry=//p' "$low") == "$before" ]]
+run one hardware-release same "$low"
+reject run one hardware-acquire same 30 'cannot steal' Wave7
+reject run two hardware-acquire peer 30 'cannot jump FIFO' Wave7
+high=$(run two hardware-acquire same 30 'baseline wins' Wave7)
+run one hardware-status | jq -e --arg high "$high" --arg other "$other" 'length==2 and any(.[]; .receipt==$high) and any(.[]; .receipt==$other)' >/dev/null
+# An equal-priority waiter gets the next turn rather than being starved.
+reject run two hardware-renew same "$high" 30
+run two hardware-release same "$high"
+equal=$(run two hardware-acquire peer 30 'FIFO successor' Wave7)
+# A lower-priority pending request cannot prevent baseline renewal.
+[[ $(run two hardware-renew peer "$equal" 30) == "$equal" ]]
+run two hardware-release peer "$equal"
+# Cancellation immediately removes an unwanted multi-device request.
+reject run two hardware-acquire same 30 'both baseline devices' Wave7 Wyse
+reject run one hardware-acquire same 30 'atomic waiter' Wave7
+run two hardware-cancel same
+low=$(run one hardware-acquire same 30 'cancelled waiter' Wave7)
+run one hardware-release same "$low"
+# A multi-device waiter expires without claiming or holding either device.
+reject run two hardware-acquire same 30 'expire waiter' Wave7 Wyse
+request=$(run two hardware-waiting | jq -er '.[]|select(.owner=="same" and .priority==0)|.request')
+jq '.expires=0' "$request" >"$request.tmp"
+mv "$request.tmp" "$request"
+low=$(run one hardware-acquire same 30 'expired waiter' Wave7)
+run one hardware-release same "$low"
+# Reassignment under the same worker ID must not inherit stale hardware
+# demand from the old claim. A new editor must request its own devices.
+reject run two hardware-acquire same 30 'stale epoch' Wave7 Wyse
+run two release same
+run two claim-issue same 1 >/dev/null
+run two hardware-waiting | jq -e 'all(.[]; .priority!=0)' >/dev/null
+low=$(run one hardware-acquire same 30 'new epoch free' Wave7)
+run one hardware-release same "$low"
+run one hardware-release optional "$other"
+run one hardware-waiting | jq -e 'length==0' >/dev/null
+# Hold only the device that has been exposed to an operation whose
+# recovery cannot be assumed on timeout. A held device is still subject
+# to ordinary exclusive operation leases.
+h=$(run one hardware-acquire same 30 'cold boot' Wave7)
+reject run one hardware-hold same "$h" 'invalid subset' Wave7 Wyse
+run one hardware-status | jq -e 'all(.[]; .status!="held")' >/dev/null
+# A queued higher-priority waiter must not prevent recovery.
+reject run two hardware-acquire same 30 'waiter' Wave7
+run one hardware-hold same "$h" 'DMA owners retained' Wave7
+run two hardware-waiting | jq -e 'length==0' >/dev/null
+reject run two hardware-acquire same 30 'held device' Wave7 Wyse
+unrelated=$(run two hardware-acquire peer 30 'free peer' Wyse)
+run two hardware-release peer "$unrelated"
+run one hardware-renew same "$h" 30 >/dev/null
+reject run one hardware-hold same "$h" duplicate Wave7
+sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$h"
+run one hardware-status | jq -e 'length==1 and .[0].status=="held" and .[0].devices==["Wave7"] and .[0].expiry==null' >/dev/null
+reject run one hardware-unhold same "$h" 'expired receipt' Wave7
+reject run one publish same 'true'
+mkdir "$tmp/other-coordinator"
+cp "$registry" "$tmp/other-coordinator/registry.json"
+reject run one coordinate "$tmp/other-coordinator/registry.json"
+reject run two hardware-acquire same 30 'cannot steal expired hold' Wave7
+run one release same
+run one claim-issue replacement 1 >/dev/null
+recovery=$(run one hardware-acquire replacement 30 'recover held device' Wave7)
+reject run one hardware-unhold replacement "$recovery" 'invalid subset' Wave7 Wyse
+run one hardware-unhold replacement "$recovery" 'independent cold power and stock identity receipt' Wave7
+run one hardware-status | jq -e 'length==1 and .[0].status=="active"' >/dev/null
+run one hardware-release replacement "$recovery"
+next=$(run two hardware-acquire same 30 'restored hardware' Wave7)
+run two hardware-release same "$next"
+jq -e 'length==1 and .[0].cleared_by=="replacement" and .[0].recovery_reason=="independent cold power and stock identity receipt"' "$tmp/hardware-leases/holds.json" >/dev/null
+# Atomic multi-device holds and clears.
+both=$(run one hardware-acquire replacement 30 'both' Wave7 Wyse)
+run one hardware-hold replacement "$both" 'two exposed devices' Wave7 Wyse
+run one hardware-release replacement "$both"
+run one hardware-status | jq -e 'length==2 and all(.[]; .status=="held")' >/dev/null
+both=$(run one hardware-acquire replacement 30 'recover both' Wyse Wave7)
+run one hardware-unhold replacement "$both" 'restoration receipts' Wave7 Wyse
+run one hardware-release replacement "$both"
+run one hardware-status | jq -e 'length==0' >/dev/null
+printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, expiry, bounded execution, stale receipt isolation, priority admission, FIFO, cancellation, claim epochs and durable recovery holds\n'
