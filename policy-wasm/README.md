@@ -32,8 +32,9 @@ cargo build --manifest-path policy-wasm/Cargo.toml --locked --release --target w
 node policy-wasm/package.mjs pack /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-12-03
 ```
 
-Prefer the exact approved provider CI build artifact if local and hosted
-build paths produce different bytes. Commit the compressed module and JSON
+The release profile trims source paths so local and hosted builds use the
+same logical locations. Same-compiler builds must be byte-identical; a
+path-dependent artifact is a reproducibility defect, not an accepted variant. Commit the compressed module and JSON
 manifest together with guest-source changes. The manifest fingerprints the
 guest source tree and uncompressed module; the runtime verifies the latter.
 Provider CI verifies the source fingerprint and byte-identical rebuild when
