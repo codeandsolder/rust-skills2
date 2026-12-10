@@ -165,6 +165,9 @@ sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$h"
 run one hardware-status | jq -e 'length==1 and .[0].status=="held" and .[0].devices==["Wave7"] and .[0].expiry==null' >/dev/null
 reject run one hardware-unhold same "$h" 'expired receipt' Wave7
 reject run one publish same 'true'
+mkdir "$tmp/other-coordinator"
+cp "$registry" "$tmp/other-coordinator/registry.json"
+reject run one coordinate "$tmp/other-coordinator/registry.json"
 reject run two hardware-acquire same 30 'cannot steal expired hold' Wave7
 run one release same
 run one claim-issue replacement 1 >/dev/null
@@ -185,4 +188,4 @@ both=$(run one hardware-acquire replacement 30 'recover both' Wyse Wave7)
 run one hardware-unhold replacement "$both" 'restoration receipts' Wave7 Wyse
 run one hardware-release replacement "$both"
 run one hardware-status | jq -e 'length==0' >/dev/null
-printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, expiry, bounded execution, stale receipt isolation, priority admission, FIFO, cancellation and claim epochs\n'
+printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, expiry, bounded execution, stale receipt isolation, priority admission, FIFO, cancellation, claim epochs and durable recovery holds\n'
