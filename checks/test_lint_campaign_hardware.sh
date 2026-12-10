@@ -16,7 +16,7 @@ for name in one two; do
     git -C "$tmp/$name" add source
     git -C "$tmp/$name" commit -qm initial
     git -C "$tmp/$name" push -q origin main
-    printf '[{"id":"1","title":"Hardware","depends":[],"paths":["source"]},{"id":"2","title":"Independent","depends":[],"paths":["source"]}]\n' >"$tmp/$name-issues.json"
+    printf '[{"id":"1","title":"Hardware","depends":[],"paths":["source"]},{"id":"2","title":"Independent","depends":[],"paths":["source"]},{"id":"3","title":"Dependent","depends":["1"],"paths":["source"]}]\n' >"$tmp/$name-issues.json"
     (cd "$tmp/$name"; bash "$tool" init-issues "$tmp/$name-state" main "$tmp/$name-worktrees" "$tmp/$name-issues.json" 'test -f source')
 done
 jq -n --arg one "$tmp/one-state" --arg two "$tmp/two-state" '
@@ -89,8 +89,8 @@ run two hardware-release same "$e"
 run one release same
 # Priority is the live issue scheduler's dependency-inherited priority, not
 # a worker-provided label. Existing leases are not preempted by a request.
-jq '.[0].priority=220 | .[1].priority=220' "$tmp/one-state/issues.json" >"$tmp/one-priority.json"
-jq '.[0].priority=0 | .[1].priority=0' "$tmp/two-state/issues.json" >"$tmp/two-priority.json"
+jq 'map(.priority=220)' "$tmp/one-state/issues.json" >"$tmp/one-priority.json"
+jq '.[0].priority=220 | .[1].priority=0 | .[2].priority=0' "$tmp/two-state/issues.json" >"$tmp/two-priority.json"
 run one amend-issues "$tmp/one-priority.json"
 run two amend-issues "$tmp/two-priority.json"
 run one claim-issue same 1 >/dev/null
