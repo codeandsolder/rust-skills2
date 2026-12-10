@@ -21,6 +21,7 @@ Usage:
   lint_campaign.sh claim STATE WORKER [LINT_BUDGET=20] [PATH_PREFIX] [MAX_FILES=4]
   lint_campaign.sh extend STATE WORKER FILE...
   lint_campaign.sh heartbeat STATE WORKER
+  lint_campaign.sh worker-run STATE WORKER COMMAND...
   lint_campaign.sh hardware-acquire STATE WORKER MINUTES SCOPE DEVICE...
   lint_campaign.sh hardware-status STATE
   lint_campaign.sh hardware-waiting STATE
@@ -62,6 +63,7 @@ compiler installation for every worker and validator. An active campaign
 can adopt an isolated home with upgrade, only if its compiler versions match.
 Cargo compilation concurrency defaults to 32 and is clamped to at least 16.
 Editor claims expire after 15 minutes of inactivity; heartbeat renews a claim.
+worker-run holds the original editor lock throughout a foreground command.
 Expired claim records and worktrees are retained for recovery.
 HELP
 }
@@ -793,6 +795,14 @@ case "$action" in
         [[ $# -eq 1 ]] || die "heartbeat requires WORKER"
         load_worker "$1"
         cat "$claim"
+        ;;
+    worker-run)
+        [[ $# -ge 2 ]] || die "worker-run requires WORKER COMMAND..."
+        load_worker "$1"; shift
+        # The outer shell retains the worker lock and exit heartbeat.
+        # Execute in a subshell so even a command that uses exec or exit
+        # cannot replace that lease owner.
+        (cd "$work"; "$@")
         ;;
     checkpoint)
         [[ $# -eq 1 ]] || die "checkpoint requires WORKER"
