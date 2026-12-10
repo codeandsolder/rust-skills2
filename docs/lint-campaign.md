@@ -405,6 +405,19 @@ until the command exits. Independent devices can be tested concurrently.
 Renew between operations with `hardware-renew STATE WORKER RECEIPT MINUTES`
 (1–30 minutes). A running operation cannot be renewed or released.
 
+A busy acquisition queues the exact requested device set for ten minutes.
+Retry the same request before that deadline to keep its original FIFO
+position; a different device set starts a new request. The allocator
+uses the current dependency-inherited issue priority (lower is better),
+then FIFO among equal-priority overlapping requests. Disjoint requests
+can proceed independently. Pending requests are bound to the exact
+editor claim, and are discarded on expiry or claim replacement.
+Inspect them with `hardware-waiting STATE`; abandon a request with
+`hardware-cancel STATE WORKER`. A successful acquisition removes its
+request. Active leases are never revoked early. Renewal cannot overtake
+an overlapping request of equal or higher priority, so leave sufficient
+time to restore the device before the current lease expires.
+
 An expired hardware lease automatically frees its devices. A timed operation
 is terminated at expiry (with a five-second forced-kill grace period); the
 operation lock prevents overlapping access while it exits. Expired receipts

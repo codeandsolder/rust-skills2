@@ -3,17 +3,17 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154
 hardware_lock() {
-    local coordinator
-    coordinator=$(configured_coordinator)
-    [[ -n "$coordinator" ]] || die "hardware leases require a coordinator registry"
-    hardware_devices=$(jq -ce '.hardware_devices |
-        select(type=="array" and length>0 and length==(unique|length) and
-        all(.[]; type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")))' "$coordinator") ||
-        die "coordinator must declare hardware_devices"
-    hardware_root="$(dirname "$coordinator")/hardware-leases"
-    mkdir -p "$hardware_root"
+    hardware_coordinator=$(configured_coordinator)
+    [[ -n "$hardware_coordinator" ]] || die "hardware leases require a coordinator registry"
+    hardware_root="$(dirname "$hardware_coordinator")/hardware-leases"
+    mkdir -p "$hardware_root/waiting"
     exec {hardware_fd}>"$hardware_root/lock"
     flock -x "$hardware_fd"
+    hardware_registry=$(cat "$hardware_coordinator") || die "cannot read coordinator registry"
+    hardware_devices=$(jq -ce '.hardware_devices |
+        select(type=="array" and length>0 and length==(unique|length) and
+        all(.[]; type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")))' <<<"$hardware_registry") ||
+        die "coordinator must declare hardware_devices"
 }
 hardware_unlock() { flock -u "$hardware_fd"; exec {hardware_fd}>&-; }
 hardware_field() {
@@ -75,25 +75,107 @@ hardware_operation_lock() {
     exec {operation_fd}<"$lock" || die "cannot open operation lock: $lock"
     flock -n "$operation_fd" || die "hardware operation still running"
 }
+# Requests survive a busy response but never outlive their exact editor
+# claim or ten minutes without a retry. The hardware lock serializes
+# queue changes and grants; active operations are never preempted.
+hardware_request_path() {
+    local digest
+    digest=$(printf '%s\0%s' "$state" "$worker" | sha256sum) || return 1
+    printf '%s/waiting/%s.json\n' "$hardware_root" "${digest%% *}"
+}
+hardware_schedule() {
+    hardware_plan=$(queue_plan "$hardware_coordinator") || die "cannot rank hardware requests"
+}
+hardware_priority() {
+    local directory=$1 issue=$2 name
+    name=$(jq -er --arg directory "$directory" '
+        .repositories | to_entries[] | select(.value.state == $directory) | .key
+    ' <<<"$hardware_registry") || return 1
+    jq -er --arg ref "$name#$issue" '.ranking[$ref].effective_priority' <<<"$hardware_plan"
+}
+hardware_register_request() {
+    local issue=$1 requested=$2 scope=$3 now order branch
+    now=$(date +%s)
+    order=$(date +%s%N)
+    branch=$(jq -er .branch "$claim")
+    request=$(hardware_request_path)
+    if [[ -f "$request" ]]; then
+        # Identical retries keep FIFO order, but a different device set,
+        # claim epoch or expired request starts a new place in the queue.
+        order=$(jq -er --arg branch "$branch" --arg issue "$issue" --argjson requested "$requested" --argjson now "$now" '
+            select(.branch==$branch and .issue==$issue and .devices==$requested and .expires>$now) | .requested_at
+        ' "$request" 2>/dev/null) || order=$(date +%s%N)
+    fi
+    jq -cn --arg owner "$worker" --arg campaign "$state" --arg issue "$issue" --arg branch "$branch" \
+        --argjson devices "$requested" --arg scope "$scope" --arg order "$order" --argjson expires "$((now+600))" '
+        {owner:$owner,campaign:$campaign,issue:$issue,branch:$branch,devices:$devices,scope:$scope,requested_at:$order,expires:$expires}
+    ' >"$request.tmp"
+    mv "$request.tmp" "$request"
+}
+hardware_waiting_records() (
+    local record entry directory owner issue priority now
+    now=$(date +%s)
+    shopt -s nullglob
+    for record in "$hardware_root"/waiting/*.json; do
+        entry=$(cat "$record") || exit 1
+        directory=$(jq -er .campaign <<<"$entry") || exit 1
+        owner=$(jq -er .owner <<<"$entry") || exit 1
+        issue=$(jq -er .issue <<<"$entry") || exit 1
+        if ! jq -e --argjson now "$now" --argjson inventory "$hardware_devices" '
+            .expires>$now and (.owner|test("^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")) and
+            (.devices|length>0) and (.devices-$inventory)==[]
+        ' <<<"$entry" >/dev/null ||
+            ! priority=$(hardware_priority "$directory" "$issue") ||
+            ! jq -e --argjson entry "$entry" '
+                .worker==$entry.owner and .branch==$entry.branch and .issue==$entry.issue
+            ' "$directory/claims/$owner.json" >/dev/null 2>&1; then
+            rm -- "$record"
+            continue
+        fi
+        jq -c --arg request "$record" --argjson priority "$priority" '
+            . + {request:$request,priority:$priority}
+        ' <<<"$entry"
+    done | jq -s 'sort_by(.priority,.requested_at,.campaign,.owner)'
+)
+hardware_waiting() (
+    hardware_lock
+    hardware_schedule
+    hardware_waiting_records
+)
+hardware_cancel() (
+    hardware_lock
+    rm -f -- "$(hardware_request_path)"
+)
 hardware_acquire() (
-    local minutes=$1 scope=$2 device receipt existing list now issue directory
+    local minutes=$1 scope=$2 device receipt existing list now issue directory requested request waiting ahead
     shift 2
     hardware_duration "$minutes"
     [[ -n "$scope" && "$scope" != *$'\n'* && "$scope" != *$'\r'* && $# -gt 0 ]] ||
         die "hardware lease requires scope and device(s)"
     issue=$(hardware_issue)
     hardware_lock
-    list=$(jq -cn '$ARGS.positional' --args "$@")
-    jq -ne --argjson requested "$list" --argjson inventory "$hardware_devices" '
+    requested=$(jq -cn '$ARGS.positional|sort' --args "$@")
+    jq -ne --argjson requested "$requested" --argjson inventory "$hardware_devices" '
         ($requested|length)==($requested|unique|length) and ($requested-$inventory)==[]' >/dev/null ||
         die "unknown or duplicate hardware device"
+    hardware_schedule
+    hardware_register_request "$issue" "$requested" "$scope"
+    waiting=$(hardware_waiting_records) || die "cannot inspect hardware requests"
+    ahead=$(jq -cr --arg request "$request" --argjson devices "$requested" '
+        (map(.request)|index($request)) as $own |
+        if $own==null then error("current hardware request missing")
+        else first(.[:$own][] | select(any(.devices[]; . as $d | $devices|index($d)!=null))) // empty end
+    ' <<<"$waiting") || die "cannot determine hardware queue position"
+    if [[ -n "$ahead" ]]; then
+        die "hardware request queued behind $(jq -r '.owner+" (issue "+.issue+", priority "+(.priority|tostring)+")"' <<<"$ahead"); retry within 10 minutes or cancel"
+    fi
     shopt -s nullglob
     for existing in "$hardware_root"/lease.*/lease.txt; do
         hardware_reserved "$existing" || continue
         list=$(hardware_field "$existing" devices) || die "invalid hardware receipt: $existing"
         for device in "$@"; do
             [[ ",$list," != *",$device,"* ]] ||
-                die "hardware $device reserved: $existing"
+                die "hardware $device reserved: $existing; request queued, retry within 10 minutes or cancel"
         done
     done
     directory=$(mktemp -d "$hardware_root/lease.XXXXXXXX")
@@ -105,10 +187,11 @@ hardware_acquire() (
         "$(hardware_time "$((now+minutes*60))")" >"$directory/receipt.tmp"
     : >"$directory/operation.lock"
     mv "$directory/receipt.tmp" "$receipt"
+    rm -- "$request"
     printf '%s\n' "$receipt"
 )
 hardware_renew() (
-    local receipt=$1 minutes=$2 now expiry
+    local receipt=$1 minutes=$2 now expiry priority devices waiting ahead
     hardware_duration "$minutes"
     hardware_lock
     hardware_owner "$receipt"
@@ -116,6 +199,17 @@ hardware_renew() (
     hardware_operation_lock "$receipt"
     now=$(date +%s)
     (( now < $(hardware_expiry "$receipt") )) || die "hardware lease expired; acquire a new lease"
+    hardware_schedule
+    priority=$(hardware_priority "$state" "$(hardware_issue)") || die "cannot rank hardware owner"
+    devices=$(hardware_field "$receipt" devices | jq -Rc 'split(",")')
+    waiting=$(hardware_waiting_records) || die "cannot inspect hardware requests"
+    ahead=$(jq -cr --arg owner "$worker" --arg campaign "$state" --argjson priority "$priority" --argjson devices "$devices" '
+        first(.[] | select((.owner!=$owner or .campaign!=$campaign) and .priority<=$priority and
+            any(.devices[]; . as $d | $devices|index($d)!=null))) // empty
+    ' <<<"$waiting") || die "cannot determine hardware renewal priority"
+    if [[ -n "$ahead" ]]; then
+        die "hardware renewal would delay $(jq -r '.owner+" (issue "+.issue+", priority "+(.priority|tostring)+")"' <<<"$ahead"); existing lease remains valid, restore and release before expiry"
+    fi
     expiry=$(hardware_time "$((now+minutes*60))")
     # Keep the canonical path and original ownership; replace atomically.
     sed "s/^expiry=.*/expiry=$expiry/" "$receipt" >"$receipt.tmp"

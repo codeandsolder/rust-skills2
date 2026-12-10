@@ -23,6 +23,8 @@ Usage:
   lint_campaign.sh heartbeat STATE WORKER
   lint_campaign.sh hardware-acquire STATE WORKER MINUTES SCOPE DEVICE...
   lint_campaign.sh hardware-status STATE
+  lint_campaign.sh hardware-waiting STATE
+  lint_campaign.sh hardware-cancel STATE WORKER
   lint_campaign.sh hardware-renew STATE WORKER RECEIPT MINUTES
   lint_campaign.sh hardware-run STATE WORKER RECEIPT COMMAND...
   lint_campaign.sh hardware-release STATE WORKER RECEIPT
@@ -755,6 +757,15 @@ case "$action" in
     hardware-status)
         [[ $# == 0 ]] || die "hardware-status takes no arguments"
         hardware_status
+        ;;
+    hardware-waiting)
+        [[ $# == 0 ]] || die "hardware-waiting takes no arguments"
+        hardware_waiting
+        ;;
+    hardware-cancel)
+        [[ $# == 1 ]] || die "hardware-cancel requires WORKER"
+        load_worker "$1"
+        hardware_cancel
         ;;
     hardware-renew)
         [[ $# == 3 ]] || die "hardware-renew requires WORKER RECEIPT MINUTES"
