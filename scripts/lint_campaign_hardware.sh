@@ -14,6 +14,17 @@ hardware_lock() {
         select(type=="array" and length>0 and length==(unique|length) and
         all(.[]; type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")))' <<<"$hardware_registry") ||
         die "coordinator must declare hardware_devices"
+    hardware_holds='[]'
+    if [[ -e "$hardware_root/holds.json" ]]; then
+        hardware_holds=$(jq -ce '
+            select(type=="array" and all(.[];
+                (.device|type=="string") and (.campaign|type=="string") and
+                (.issue|type=="string") and (.receipt|type=="string") and
+                (.reason|type=="string") and (.created_at|type=="string")) and
+                ([.[]|select(.cleared_at==null)|.device] |
+                    length==(unique|length)))
+        ' "$hardware_root/holds.json") || die "invalid hardware hold registry"
+    fi
 }
 hardware_unlock() { flock -u "$hardware_fd"; exec {hardware_fd}>&-; }
 hardware_field() {
@@ -112,8 +123,58 @@ hardware_register_request() {
     ' >"$request.tmp"
     mv "$request.tmp" "$request"
 }
+# Persistent holds are issue-owned, not worker-owned. A replacement
+# worker can recover a held device using a normal exclusive lease.
+hardware_foreign_hold() {
+    jq -ce --arg campaign "$1" --arg issue "$2" --argjson devices "$3" '
+        first(.[] | select(.cleared_at==null and
+            (.campaign!=$campaign or .issue!=$issue) and
+            (.device as $d | $devices|index($d)!=null))) // empty
+    ' <<<"$hardware_holds"
+}
+hardware_change_hold() (
+    local action=$1 receipt=$2 reason=$3 requested leased issue now next
+    shift 3
+    [[ -n "$reason" && "$reason" != *$'\n'* && "$reason" != *$'\r'* && $# -gt 0 ]] ||
+        die "hardware hold requires a reason and device(s)"
+    hardware_lock
+    hardware_owner "$receipt"
+    hardware_match_claim "$receipt"
+    hardware_operation_lock "$receipt"
+    now=$(date +%s)
+    (( now < $(hardware_expiry "$receipt") )) || die "hardware lease expired; acquire a new lease"
+    issue=$(hardware_issue)
+    leased=$(hardware_field "$receipt" devices | jq -Rc 'split(",")')
+    requested=$(jq -cn '$ARGS.positional|sort' --args "$@")
+    jq -ne --argjson requested "$requested" --argjson leased "$leased" '
+        ($requested|length)==($requested|unique|length) and ($requested-$leased)==[]
+    ' >/dev/null || die "hold devices must be a unique subset of the active lease"
+    next=$(jq -ce --arg action "$action" --arg campaign "$state" --arg issue "$issue" \
+        --arg worker "$worker" --arg receipt "$receipt" --arg reason "$reason" \
+        --arg time "$(hardware_time "$now")" --argjson devices "$requested" '
+        [.[]|select(.cleared_at==null)] as $active |
+        if $action=="hold" then
+            if any($active[]; .device as $d | $devices|index($d)!=null) then
+                error("device already held")
+            else . + [$devices[]|{device:.,campaign:$campaign,issue:$issue,
+                owner:$worker,receipt:$receipt,reason:$reason,created_at:$time}]
+            end
+        else
+            if all($devices[]; . as $d | any($active[];
+                .device==$d and .campaign==$campaign and .issue==$issue)) then
+                map(if .cleared_at==null and (.device as $d | $devices|index($d)!=null)
+                    then .+{cleared_at:$time,cleared_by:$worker,
+                            clear_receipt:$receipt,recovery_reason:$reason}
+                    else . end)
+            else error("device not held by this issue") end
+        end
+    ' <<<"$hardware_holds") || die "hardware hold change rejected"
+    # One atomic file replacement covers a multi-device transition.
+    printf '%s\n' "$next" >"$hardware_root/holds.tmp"
+    mv -- "$hardware_root/holds.tmp" "$hardware_root/holds.json"
+)
 hardware_waiting_records() (
-    local record entry directory owner issue priority now
+    local record entry directory owner issue priority now devices
     now=$(date +%s)
     shopt -s nullglob
     for record in "$hardware_root"/waiting/*.json; do
@@ -132,6 +193,11 @@ hardware_waiting_records() (
             rm -- "$record"
             continue
         fi
+        devices=$(jq -ce .devices <<<"$entry") || exit 1
+        if hardware_foreign_hold "$directory" "$issue" "$devices" >/dev/null; then
+            rm -- "$record"
+            continue
+        fi
         jq -c --arg request "$record" --argjson priority "$priority" '
             . + {request:$request,priority:$priority}
         ' <<<"$entry"
@@ -147,7 +213,7 @@ hardware_cancel() (
     rm -f -- "$(hardware_request_path)"
 )
 hardware_acquire() (
-    local minutes=$1 scope=$2 device receipt existing list now issue directory requested request waiting ahead
+    local minutes=$1 scope=$2 device receipt existing list now issue directory requested request waiting ahead hold
     shift 2
     hardware_duration "$minutes"
     [[ -n "$scope" && "$scope" != *$'\n'* && "$scope" != *$'\r'* && $# -gt 0 ]] ||
@@ -158,6 +224,9 @@ hardware_acquire() (
     jq -ne --argjson requested "$requested" --argjson inventory "$hardware_devices" '
         ($requested|length)==($requested|unique|length) and ($requested-$inventory)==[]' >/dev/null ||
         die "unknown or duplicate hardware device"
+    if hold=$(hardware_foreign_hold "$state" "$issue" "$requested"); then
+        die "hardware held for recovery: $(jq -cr '{device,campaign,issue,reason}' <<<"$hold")"
+    fi
     hardware_schedule
     hardware_register_request "$issue" "$requested" "$scope"
     waiting=$(hardware_waiting_records) || die "cannot inspect hardware requests"
@@ -254,7 +323,21 @@ hardware_status() (
             --arg campaign "$(hardware_field "$receipt" campaign)" --arg devices "$(hardware_field "$receipt" devices)" \
             --arg expiry "$(hardware_field "$receipt" expiry)" --arg scope "$(hardware_field "$receipt" scope)" \
             '{receipt:$receipt,status:$status,owner:$owner,issue:$issue,campaign:$campaign,devices:($devices|split(",")),expiry:$expiry,scope:$scope}'
-    done | jq -s .
+    done | jq -s --argjson holds "$hardware_holds" '
+        . + [$holds[]|select(.cleared_at==null)|. + {
+            status:"held",devices:[.device],expiry:null,scope:.reason}]
+    '
+)
+hardware_require_no_holds() (
+    local issue=${1:-} coordinator
+    coordinator=$(configured_coordinator)
+    [[ -n "$coordinator" ]] || exit 0
+    jq -e 'has("hardware_devices")' "$coordinator" >/dev/null || exit 0
+    hardware_lock
+    jq -e --arg campaign "$state" --arg issue "$issue" '
+        all(.[]; .cleared_at!=null or .campaign!=$campaign or
+            ($issue!="" and .issue!=$issue))
+    ' <<<"$hardware_holds" >/dev/null || die "resolve persistent hardware holds before publishing, retiring or ending campaign"
 )
 hardware_require_released() (
     local receipt owner=${1:-} coordinator
