@@ -361,13 +361,13 @@ focused gate on the exact merged candidate and publishes without repeating a
 whole-workspace lint or smoke run. The actual hosted CI workflow owns the
 current strict policy and full regression suite; repair failures on main.
 Finish refuses
-while any task remains unpublished. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.
+while any task remains neither published nor explicitly retired. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.
 All existing IDs and started task execution definitions are retained, the DAG is
 validated, and manifest snapshots are preserved. A started task with a missing
 or empty closure URL may be enriched with the exact GitHub URL for its numeric
 issue ID and configured origin repository. This is explicit closure metadata;
 changing an existing closure URL or any other started task field is rejected, except priority metadata which may be changed live without altering execution definitions or claims.
-Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
+Use `retire-issue STATE ISSUE_ID REASON` for obsolete unclaimed work with no unfinished dependants. Retirement cancels queued/failed submissions without fabricating a publication receipt, preserves checkpoints for archival, and does not satisfy dependencies. Close the external issue as not planned separately. Use `reconcile STATE` after enrichment to retry closure of published issues. Merge conflicts are recorded with their
 paths and target revision. `recover` merges the latest target into the recovered
 worker checkout, leaving conflicts for the worker to resolve and commit.
 Publication still checks the exact merged candidate. Lint mode remains file-exclusive.

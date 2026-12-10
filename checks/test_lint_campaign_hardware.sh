@@ -188,4 +188,16 @@ both=$(run one hardware-acquire replacement 30 'recover both' Wyse Wave7)
 run one hardware-unhold replacement "$both" 'restoration receipts' Wave7 Wyse
 run one hardware-release replacement "$both"
 run one hardware-status | jq -e 'length==0' >/dev/null
+# Retirement must not strand an issue-owned hold after worker release.
+retained=$(run one hardware-acquire optional 30 'retirement guard' Wave7)
+run one hardware-hold optional "$retained" 'recovery required' Wave7
+run one hardware-release optional "$retained"
+run one release optional
+reject run one retire-issue 2 obsolete
+run one claim-issue successor 2 >/dev/null
+retained=$(run one hardware-acquire successor 30 'recover before retirement' Wave7)
+run one hardware-unhold successor "$retained" 'restoration evidence' Wave7
+run one hardware-release successor "$retained"
+run one release successor
+run one retire-issue 2 obsolete
 printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, expiry, bounded execution, stale receipt isolation, priority admission, FIFO, cancellation, claim epochs and durable recovery holds\n'
