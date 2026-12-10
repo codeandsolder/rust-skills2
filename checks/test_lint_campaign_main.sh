@@ -36,11 +36,31 @@ GATE
 run() { bash "$tool" "$1" "$state" "${@:2}"; }
 id=$(jq -er .id "$state/config.json")
 old_registry=$(jq -er .registry "$state/config.json")
+# Extend an issue beyond its manifest, then expire the editor and reclaim
+# the same issue under a new worker. The original source must checkpoint
+# without manually reconstructing its authorized paths.
+run claim-issue previous 1 >/dev/null
+run extend previous 'new source.txt' >/dev/null
+printf "worker change\n" >> "$tmp/worktrees/previous/README.md"
+printf "recovered source\n" > "$tmp/worktrees/previous/new source.txt"
+git -C "$tmp/worktrees/previous" add .
+git -C "$tmp/worktrees/previous" commit -qm worker
+run checkpoint previous
+previous=$(git -C "$tmp/worktrees/previous" rev-parse HEAD)
+(
+    source "$SKILLS/scripts/lint_campaign_queue.sh"
+    source "$SKILLS/scripts/lint_campaign_leases.sh"
+    say() { printf '%s\n' "$*" >&2; }
+    exec {claim_lock}>"$state/claims.lock"
+    flock -x "$claim_lock"
+    expire_claims "$(( $(date +%s) + 1800 ))"
+)
+[[ ! -e "$state/claims/previous.json" ]]
 run claim-issue active 1 >/dev/null
 active=$(jq -er .branch "$state/claims/active.json")
-printf "worker change\n" >> "$tmp/worktrees/active/README.md"
-git -C "$tmp/worktrees/active" commit -qam worker
+git -C "$tmp/worktrees/active" cherry-pick "$previous"
 run checkpoint active
+[[ $(git -C "$tmp/worktrees/active" show 'HEAD:new source.txt') == "recovered source" ]]
 base=$(git -C "$repo" rev-parse HEAD)
 arch="lint-campaign/${id:0:12}/abandoned"
 merged="lint-campaign/${id:0:12}/merged"

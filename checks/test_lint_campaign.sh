@@ -30,6 +30,7 @@ done
 export RUSTUP_HOME="$tmp/rustup" RUSTUP_AUTO_INSTALL=0
 export LINT_CAMPAIGN_NIGHTLY="$channel"
 bash "$SKILLS/checks/test_lint_campaign_leases.sh"
+bash "$SKILLS/checks/test_lint_campaign_hardware.sh"
 bash "$SKILLS/checks/test_lint_campaign_issue_status.sh"
 bash "$SKILLS/checks/test_lint_campaign_priority.sh"
 bash "$SKILLS/checks/test_lint_campaign_coordinator.sh"

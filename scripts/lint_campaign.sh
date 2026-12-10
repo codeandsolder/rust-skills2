@@ -20,6 +20,11 @@ Usage:
   lint_campaign.sh claim STATE WORKER [LINT_BUDGET=20] [PATH_PREFIX] [MAX_FILES=4]
   lint_campaign.sh extend STATE WORKER FILE...
   lint_campaign.sh heartbeat STATE WORKER
+  lint_campaign.sh hardware-acquire STATE WORKER MINUTES SCOPE DEVICE...
+  lint_campaign.sh hardware-status STATE
+  lint_campaign.sh hardware-renew STATE WORKER RECEIPT MINUTES
+  lint_campaign.sh hardware-run STATE WORKER RECEIPT COMMAND...
+  lint_campaign.sh hardware-release STATE WORKER RECEIPT
   lint_campaign.sh checkpoint STATE WORKER
   lint_campaign.sh publish STATE WORKER [FOCUSED_TEST_COMMAND]  # enqueue only
   lint_campaign.sh serve STATE                                # one validator
@@ -116,7 +121,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -375,6 +380,8 @@ source "$SKILLS/scripts/lint_campaign_queue.sh"
 source "$SKILLS/scripts/lint_campaign_issues.sh"
 # shellcheck source=scripts/lint_campaign_leases.sh
 source "$SKILLS/scripts/lint_campaign_leases.sh"
+# shellcheck source=scripts/lint_campaign_hardware.sh
+source "$SKILLS/scripts/lint_campaign_hardware.sh"
 # shellcheck source=scripts/lint_campaign_lifecycle.sh
 source "$SKILLS/scripts/lint_campaign_lifecycle.sh"
 # shellcheck source=scripts/lint_campaign_gc.sh
@@ -732,6 +739,30 @@ case "$action" in
         unlock_claims
         cat "$claim"
         ;;
+    hardware-acquire)
+        [[ $# -ge 4 ]] || die "hardware-acquire requires WORKER MINUTES SCOPE DEVICE..."
+        load_worker "$1"; shift
+        hardware_acquire "$@"
+        ;;
+    hardware-status)
+        [[ $# == 0 ]] || die "hardware-status takes no arguments"
+        hardware_status
+        ;;
+    hardware-renew)
+        [[ $# == 3 ]] || die "hardware-renew requires WORKER RECEIPT MINUTES"
+        load_worker "$1"; shift
+        hardware_renew "$@"
+        ;;
+    hardware-run)
+        [[ $# -ge 3 ]] || die "hardware-run requires WORKER RECEIPT COMMAND..."
+        load_worker "$1"; shift
+        hardware_run "$@"
+        ;;
+    hardware-release)
+        [[ $# == 2 ]] || die "hardware-release requires WORKER RECEIPT"
+        worker=$1; lock_worker
+        hardware_release "$2"
+        ;;
     heartbeat)
         [[ $# -eq 1 ]] || die "heartbeat requires WORKER"
         load_worker "$1"
@@ -752,17 +783,17 @@ case "$action" in
         if [[ -f "$state/issues.json" ]]; then
             [[ $# == 2 && -n "$focused" && "$focused" != : ]] || die "issue submission requires focused regression command"
         fi
-        load_worker "$1"; check_tools; clean_at "$work"
+        load_worker "$1"; hardware_require_released "$worker"; check_tools; clean_at "$work"
         enqueue
         ;;
     release)
         [[ $# -eq 1 ]] || die "release requires WORKER"
-        load_worker "$1"; tip=$(remote_tip); remove_claim "$tip"
+        load_worker "$1"; hardware_require_released "$worker"; tip=$(remote_tip); remove_claim "$tip"
         ;;
     defer)
         [[ ! -f "$state/issues.json" ]] || die "issue claims can be released, not deferred by file"
         [[ $# -eq 2 && -n "$2" ]] || die "defer requires WORKER REASON"
-        load_worker "$1"; tip=$(remote_tip); remove_claim "$tip" "$2"
+        load_worker "$1"; hardware_require_released "$worker"; tip=$(remote_tip); remove_claim "$tip" "$2"
         ;;
     retry)
         [[ $# -ge 1 ]] || die "retry requires FILE..."
@@ -783,6 +814,7 @@ case "$action" in
         shopt -s nullglob
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
+        hardware_require_released
         tip=$(remote_tip)
         printf '%s\n' "$tip" >"$state/stopped"
         if [[ -d "$workroot/.validator" ]]; then git_repo worktree remove "$workroot/.validator"; fi
@@ -803,6 +835,7 @@ case "$action" in
         shopt -s nullglob
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
+        hardware_require_released
         require_finished_issues
         tip=$(remote_tip)
         temporary=$(mktemp -d "$workroot/.finish.XXXXXX")

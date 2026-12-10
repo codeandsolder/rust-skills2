@@ -32,7 +32,7 @@ test('own CI scans every production and example-harness locked Rust workspace an
   assert(scan >= 0 && checks > scan);
   assert.match(dependency,provider);
   assert.match(dependency,/working-directories: '\["checks","checks\/ci-tool","checks\/nightly","policy-wasm","skill-pack"\]'/);
-  assert.match(workflow.slice(checks),/needs: dependency-scan/);
-  assert.match(workflow.slice(checks),/if: needs\.dependency-scan\.result != 'success'\n        shell: bash\n        run: exit 1/);
+  assert.match(workflow.slice(checks),/needs: \[dependency-scan, compiler\]/);
+  assert.match(workflow.slice(checks),/if: needs\.dependency-scan\.result != 'success' \|\| needs\.compiler\.result != 'success'\n        shell: bash\n        run: exit 1/);
   assert.match(workflow.slice(checks),/name: Validate & compile-check/);
 });
