@@ -17,7 +17,7 @@ dependency installation or separate artifact download. The single
 From any consuming Rust workspace, with the selected nightly and Clippy installed:
 
 ```sh
-node /path/to/rust-skills2/policy-wasm/check.mjs /path/to/rust-skills2/policy-wasm/module.json nightly-2026-11-19
+node /path/to/rust-skills2/policy-wasm/check.mjs /path/to/rust-skills2/policy-wasm/module.json nightly-2026-12-03
 ```
 
 ## Updating the module
@@ -26,10 +26,10 @@ Use the repository's dated nightly and mandatory sccache configuration.
 Build outside the checkout, then pack the canonical module:
 
 ```sh
-rustup target add --toolchain nightly-2026-11-19 wasm32-wasip1
+rustup target add --toolchain nightly-2026-12-03 wasm32-wasip1
 cargo test --manifest-path policy-wasm/Cargo.toml --locked --target-dir /path/to/build
 cargo build --manifest-path policy-wasm/Cargo.toml --locked --release --target wasm32-wasip1 --target-dir /path/to/build
-node policy-wasm/package.mjs pack /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
+node policy-wasm/package.mjs pack /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-12-03
 ```
 
 Prefer the exact approved provider CI build artifact if local and hosted
@@ -42,7 +42,7 @@ repackaging an unchanged portable module. Both the rebuilt and bundled
 modules must pass the same policy regressions.
 
 ```sh
-node policy-wasm/package.mjs verify /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
+node policy-wasm/package.mjs verify /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-12-03
 node --test policy-wasm/token-golden.test.mjs
 cargo test --locked --manifest-path policy-wasm/Cargo.toml --test source_policy_golden
 ```
