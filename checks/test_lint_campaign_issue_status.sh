@@ -36,13 +36,21 @@ cat >"$state/issues.json" <<'JSON'
   {"id":"9","depends":[],"paths":["future.rs"]}
 ]
 JSON
+mkdir "$state/expired"
+cat > "$state/expired/previous.json" <<'JSON'
+{"issue":"4","files":["new file","another historical path"]}
+JSON
+cat > "$state/expired/other.json" <<'JSON'
+{"issue":"9","files":["other historical path"]}
+JSON
 issue_status tip | jq -e '
   map(.status) == ["published","claimed","blocked","ready","empty-scope","pending","running","failed","ready"] and
   .[2].waiting_for == ["2"] and
-  .[3].files == ["dir/a","dir/sub/b","dir/weird [x]","future.rs"] and
+  .[3].files == ["another historical path","dir/a","dir/sub/b","dir/weird [x]","future.rs","new file"] and
   .[3].conflicts == ["dir/a","dir/sub/b","dir/weird [x]"] and
   .[3].waiting_for == [] and
   .[4].files == [] and
+  .[8].files == ["future.rs","other historical path"] and
   .[8].conflicts == []
 ' >/dev/null
 printf 'Issue scope and status tests passed.\n'

@@ -32,14 +32,24 @@ issue_claims() {
     if (("${#records[@]}")); then jq -s '.' "${records[@]}"; else printf '[]\n'; fi
 }
 
+expired_issue_claims() {
+    local -a records
+    shopt -s nullglob
+    records=("$state/expired/"*.json)
+    if (("${#records[@]}")); then jq -s '.' "${records[@]}"; else printf '[]\n'; fi
+}
+
 # Caller holds claims.lock. Expand directory scopes at the actual target tip.
+# Explicit extensions belong to the issue, not the expiring editor lease.
+# Historical records carry scope, but do not reserve paths or block claims.
 # Files define edit scope, not exclusion. Overlap is advisory in issue mode.
 issue_status() {
     local tip=$1
     jq -n --slurpfile tasks "$state/issues.json" \
         --slurpfile raw_tracked <(git_repo ls-tree -r --name-only -z "$tip" |
             jq -Rs 'split("\u0000") | map(select(length>0))') \
-        --slurpfile raw_claims <(issue_claims) --slurpfile raw_queue <(queue_records) '
+        --slurpfile raw_claims <(issue_claims) --slurpfile raw_queue <(queue_records) \
+        --slurpfile expired <(expired_issue_claims) '
       # Directory prefixes repeat across broad scopes. Expand each once,
       # then retain the sorted, deduplicated path union for every task.
       def prefix_scopes($tasks; $tracked):
@@ -55,9 +65,13 @@ issue_status() {
       # Duplicate reservations are common. Index exact filenames once
       # rather than scanning the entire occupied array for each task file.
       (reduce $busy[].files[] as $file ({}; .[$file] = true)) as $occupied |
+      (reduce ($expired[0] + $queue + $claims)[] as $record ({};
+        if ($record.issue | type) == "string" then
+          .[$record.issue] += ($record.files // [])
+        else . end)) as $history |
       prefix_scopes($tasks[0]; $tracked) as $prefixes |
       $tasks[0] | map(
-        . as $task | scope($task; $prefixes) as $files |
+        . as $task | ((scope($task; $prefixes) + ($history[$task.id] // [])) | unique) as $files |
         ($task.depends - $done) as $missing |
         [$files[] | select(. as $f | $occupied | has($f))] as $conflicts |
         [$busy[] | select(.issue==$task.id)] as $own |
@@ -156,7 +170,7 @@ amend_issues() (
     slug=$(github_remote_slug || true)
     jq -e --arg slug "$slug" --slurpfile old "$state/issues.json" \
         --slurpfile claims <(issue_claims) --slurpfile queue <(queue_records) \
-        --slurpfile expired <(shopt -s nullglob; records=("$state/expired/"*.json); if ((${#records[@]})); then jq -s . "${records[@]}"; else printf '[]\n'; fi) '
+        --slurpfile expired <(expired_issue_claims) '
       . as $new |
       ($old[0] | map({key:.id,value:.}) | from_entries) as $before |
       ($new | map({key:.id,value:.}) | from_entries) as $after |
