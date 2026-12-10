@@ -61,6 +61,44 @@ active=$(jq -er .branch "$state/claims/active.json")
 git -C "$tmp/worktrees/active" cherry-pick "$previous"
 run checkpoint active
 [[ $(git -C "$tmp/worktrees/active" show 'HEAD:new source.txt') == "recovered source" ]]
+# An actual foreground command outside the worktree must protect the
+# original claim even when the editor, metadata and source are idle.
+mkfifo "$tmp/runner-ready" "$tmp/runner-release"
+mkdir "$tmp/external-build"
+cat >"$tmp/runner-fixture.sh" <<'RUNNER'
+    set -eu
+    [[ "$PWD" == "$1" && "$2" == "argument with spaces" ]]
+    cd "$3"
+    printf "%s\n" "$PWD" >"$4"
+    IFS= read -r signal <"$5"
+    [[ "$signal" == release ]]
+    exit 37
+RUNNER
+run worker-run active bash "$tmp/runner-fixture.sh" "$tmp/worktrees/active" "argument with spaces" "$tmp/external-build" \
+    "$tmp/runner-ready" "$tmp/runner-release" &
+runner=$!
+[[ $(timeout 30s cat "$tmp/runner-ready") == "$tmp/external-build" ]]
+touch -d '30 minutes ago' "$state/claims/active.json"
+(
+    source "$SKILLS/scripts/lint_campaign_queue.sh"
+    source "$SKILLS/scripts/lint_campaign_leases.sh"
+    say() { printf '%s\n' "$*" >&2; }
+    exec {claim_lock}>"$state/claims.lock"
+    flock -x "$claim_lock"
+    expire_claims "$(( $(date +%s) + 1800 ))"
+)
+[[ -f "$state/claims/active.json" && -d "$tmp/worktrees/active" ]]
+if run heartbeat active; then echo "competing worker command accepted" >&2; exit 1; fi
+if run worker-run active true; then echo "competing runner accepted" >&2; exit 1; fi
+if run claim-issue duplicate 1; then echo "running claim reassigned" >&2; exit 1; fi
+timeout 30s tee "$tmp/runner-release" <<<release >/dev/null
+runner_rc=0
+wait "$runner" || runner_rc=$?
+[[ "$runner_rc" == 37 ]]
+[[ $(stat -c %Y "$state/claims/active.json") -ge $(( $(date +%s) - 30 )) ]]
+run worker-run active true
+if run worker-run nonexistent true; then echo "unclaimed runner accepted" >&2; exit 1; fi
+if run worker-run active; then echo "missing command accepted" >&2; exit 1; fi
 base=$(git -C "$repo" rev-parse HEAD)
 arch="lint-campaign/${id:0:12}/abandoned"
 merged="lint-campaign/${id:0:12}/merged"

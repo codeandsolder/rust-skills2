@@ -83,7 +83,15 @@ primary source location, lint code and diagnostic message.
 Claims expire after 15 minutes without worker activity. Campaign commands that
 use the claim renew its lease; direct worktree and linked Git metadata edits
 also count as activity. Use `heartbeat STATE WORKER` during read-only
-investigation or long external tests (at least every 10 minutes). Active
+investigation (at least every 10 minutes). For long foreground builds or
+tests, use `worker-run STATE WORKER COMMAND...` instead: it starts in the
+claimed worktree, retains the same exclusive worker lock until completion,
+preserves command arguments and exit status, and renews the claim on exit.
+Commands may change directory to a separate build tree. Supply the normal
+managed compiler/cache configuration and keep logs and artifacts in the
+appropriate external build directory. Do not daemonize or invoke another
+campaign command for the same worker inside this runner: the worker lock
+is intentionally held and inherited by its child processes. Active
 campaign commands holding the worker lock are not expired. The validator and
 claim/status commands sweep expired claims; queued submissions do not expire.
 Expired reservations become available again, but their JSON records remain in
