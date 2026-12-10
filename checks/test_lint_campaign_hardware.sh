@@ -146,4 +146,43 @@ low=$(run one hardware-acquire same 30 'new epoch free' Wave7)
 run one hardware-release same "$low"
 run one hardware-release optional "$other"
 run one hardware-waiting | jq -e 'length==0' >/dev/null
+# Hold only the device that has been exposed to an operation whose
+# recovery cannot be assumed on timeout. A held device is still subject
+# to ordinary exclusive operation leases.
+h=$(run one hardware-acquire same 30 'cold boot' Wave7)
+reject run one hardware-hold same "$h" 'invalid subset' Wave7 Wyse
+run one hardware-status | jq -e 'all(.[]; .status!="held")' >/dev/null
+# A queued higher-priority waiter must not prevent recovery.
+reject run two hardware-acquire same 30 'waiter' Wave7
+run one hardware-hold same "$h" 'DMA owners retained' Wave7
+run two hardware-waiting | jq -e 'length==0' >/dev/null
+reject run two hardware-acquire same 30 'held device' Wave7 Wyse
+unrelated=$(run two hardware-acquire peer 30 'free peer' Wyse)
+run two hardware-release peer "$unrelated"
+run one hardware-renew same "$h" 30 >/dev/null
+reject run one hardware-hold same "$h" duplicate Wave7
+sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$h"
+run one hardware-status | jq -e 'length==1 and .[0].status=="held" and .[0].devices==["Wave7"] and .[0].expiry==null' >/dev/null
+reject run one hardware-unhold same "$h" 'expired receipt' Wave7
+reject run one publish same 'true'
+reject run two hardware-acquire same 30 'cannot steal expired hold' Wave7
+run one release same
+run one claim-issue replacement 1 >/dev/null
+recovery=$(run one hardware-acquire replacement 30 'recover held device' Wave7)
+reject run one hardware-unhold replacement "$recovery" 'invalid subset' Wave7 Wyse
+run one hardware-unhold replacement "$recovery" 'independent cold power and stock identity receipt' Wave7
+run one hardware-status | jq -e 'length==1 and .[0].status=="active"' >/dev/null
+run one hardware-release replacement "$recovery"
+next=$(run two hardware-acquire same 30 'restored hardware' Wave7)
+run two hardware-release same "$next"
+jq -e 'length==1 and .[0].cleared_by=="replacement" and .[0].recovery_reason=="independent cold power and stock identity receipt"' "$tmp/hardware-leases/holds.json" >/dev/null
+# Atomic multi-device holds and clears.
+both=$(run one hardware-acquire replacement 30 'both' Wave7 Wyse)
+run one hardware-hold replacement "$both" 'two exposed devices' Wave7 Wyse
+run one hardware-release replacement "$both"
+run one hardware-status | jq -e 'length==2 and all(.[]; .status=="held")' >/dev/null
+both=$(run one hardware-acquire replacement 30 'recover both' Wyse Wave7)
+run one hardware-unhold replacement "$both" 'restoration receipts' Wave7 Wyse
+run one hardware-release replacement "$both"
+run one hardware-status | jq -e 'length==0' >/dev/null
 printf 'PASS: cross-campaign exclusive hardware reservations, concurrent operations, expiry, bounded execution, stale receipt isolation, priority admission, FIFO, cancellation and claim epochs\n'
