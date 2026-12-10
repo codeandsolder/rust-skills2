@@ -25,10 +25,10 @@ jobs:
           persist-credentials: false
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
   dependency-scan:
-    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
     with:
       working-directories: '["checks","checks/ci-tool","checks/nightly","policy-wasm","skill-pack"]'
 
@@ -45,7 +45,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Enforce PR workflow supersession across all caller workflows
-        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -54,7 +54,7 @@ jobs:
           components: clippy,rustfmt
       - name: Setup mandatory sccache
         id: cache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
@@ -106,11 +106,11 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always() && steps.cache.outcome == 'success'
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
   cargo-release-age:
     if: github.event_name == 'pull_request'
-    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
   portable-source-policy:
     needs: compiler
@@ -136,7 +136,7 @@ jobs:
           toolchain: ${{ needs.compiler.outputs.channel }}
           components: clippy
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
@@ -156,7 +156,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
   strict-gate-self-test:
     needs: compiler
@@ -295,7 +295,7 @@ jobs:
           echo "Python gate correctly rejected a ty violation"
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
         with:
           rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
@@ -800,7 +800,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@27073f3ec1a8e1ab0181c9bd46dbc33e7a4154ca # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@5f4e5e741f5eec9d9b538a58981bebb9ec11d654 # ci-release
 
 
   promote-policy-source:
