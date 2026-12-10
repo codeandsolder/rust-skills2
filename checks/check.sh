@@ -64,6 +64,6 @@ echo "==> enforcing compiled-example expectations and exact legacy debt in Rust"
 "$CI_TOOL" "$ROOT" analyze --source-dir "$ROOT/checks/examples" --check-baseline "$ROOT/checks/baseline.txt" --good-exceptions "$ROOT/checks/good-exceptions.txt"
 
 echo "==> fixture, example and cancellation runtime contracts"
-node "$ROOT/checks/run_contracts.mjs" "$CI_TOOL" "$TARGET"
+"$CI_TOOL" "$ROOT" contracts "$TARGET"
 
 echo "All checks passed."
