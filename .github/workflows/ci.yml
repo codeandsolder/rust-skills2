@@ -223,6 +223,10 @@ jobs:
           test "${{ steps.no-python.outputs.has-python }}" = false
           test "${{ steps.python-present.outputs.has-python }}" = true
 
+      - name: Scoped Python manifest preserves tracked-source and strict policy checks
+        shell: bash
+        run: bash scripts/strict_python_manifest.test.sh
+
       - name: Python gate resolves locked project dependencies without polluting the checkout
         shell: bash
         env:
