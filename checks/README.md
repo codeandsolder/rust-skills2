@@ -12,7 +12,7 @@ bash checks/check.sh
 
 Rule validation, example generation, Cargo compiler-evidence validation,
 exact baseline checks, and runtime contract generation are native Rust commands
-in `checks/ci-tool`, with ordinary Cargo tests and strict Clippy. Native Node
+in `checks/ci-tool`, with ordinary Cargo tests and strict Clippy. Native Rust
 orchestrates Cargo and executable fixtures; no Python or Zipp runtime is used
 by `check.sh`. Workspace policy is verified against frozen acceptance cases and Cargo unit graphs
 on Linux, macOS and Windows, with the bundled Rust/WASI module under test.
@@ -152,7 +152,7 @@ stale legacy debt; the generated diff should be treated as code-review material.
 
 - `rust-skills-ci ROOT cancellation OUTPUT` extracts the **actual** recommended
   cancellation example from `rules/async-cancel-safety.md` and attaches the
-  maintained Tokio runtime regression template. The Node harness compiles and
+  maintained Tokio runtime regression template. The Rust harness compiles and
   executes the resulting Rust tests, then removes only its own generated file.
 - `rust-skills-ci ROOT ambient` reads Cargo JSONL from stdin and compares real
   `clippy::disallowed_methods` primary spans with annotated `// audit` lines.

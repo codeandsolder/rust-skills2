@@ -1,3 +1,4 @@
+mod licenses;
 use source_policy::{
     check::{Input, check},
     lint_attributes,
@@ -20,6 +21,7 @@ fn scan() -> Result<(), Box<dyn Error>> {
 fn run() -> Result<(), Box<dyn Error>> {
     match env::args().nth(1).as_deref() {
         Some("scan") => scan(),
+        Some(mode @ ("license-selectors" | "license-check")) => licenses::run(mode),
         Some("check") => {
             let input: Input = serde_json::from_reader(io::stdin().lock())?;
             let report = check(input)?;
