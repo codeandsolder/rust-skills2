@@ -42,6 +42,31 @@ that work too. If it is not part of the contract, separate it from the
 timed operation. Do not benchmark a different algorithm just because it
 is easier to invoke.
 
+## Compare Equivalent Work and Numerical Semantics
+
+When comparing iterator, closure, trait-object, coroutine or async-stream
+pipelines, match the input domain, output, error/overflow behavior, and
+allocation policy. An executor or intermediate collection is part of the
+measured architecture, not isolated dispatch overhead. Measure end-to-end
+cost and separately isolate the stage when attributing a difference to a
+particular abstraction. Benchmark representative input distributions, cache
+conditions and target CPUs rather than generalizing a single microbenchmark.
+
+A faster approximation is a different numerical algorithm. For example, a
+truncated sine polynomial without adequate range reduction is not a general
+replacement for `f64::sin()`. Reassociation and fast floating-point operations
+can change rounding, signed zero, NaN and infinity behavior. Specify the
+permitted error and special-value semantics, and validate against an
+independent reference over the actual domain before comparing speed. See
+[num-float-compare](./num-float-compare.md) and
+[num-overflow-explicit](./num-overflow-explicit.md).
+
+The [less_slow.rs experiments](https://github.com/ashvardanian/less_slow.rs)
+provide useful hypotheses about pipeline architectures. Their prime-factorization
+workload, materialized intermediates and executor costs are not a controlled
+measurement of dispatch alone; nightly-only coroutine and intrinsic experiments
+are not general stable-Rust implementation recommendations.
+
 ## See Also
 
 - [test-criterion-bench](./test-criterion-bench.md)
