@@ -97,7 +97,7 @@ fn provider_contract(workflow: &str) -> Result<()> {
     let mut providers = BTreeSet::new();
     for action in ["setup-sccache", "finalize-sccache"] {
         let pattern = Regex::new(&format!(
-            r"(?m)^\s*uses:\s*codeandsolder/ci-workflows/\.github/actions/{action}@([0-9a-f]{{40}})\s*# main\s*$"
+            r"(?m)^\s*uses:\s*codeandsolder/ci-workflows/\.github/actions/{action}@([0-9a-f]{{40}})\s*# ci-release\s*$"
         ))?;
         let revisions = pattern
             .captures_iter(workflow)
@@ -132,7 +132,7 @@ fn provider_contract(workflow: &str) -> Result<()> {
         }
     }
     let quarantine = Regex::new(
-        r"(?m)^        uses: codeandsolder/ci-workflows/\.github/actions/cargo-release-quarantine@([0-9a-f]{40}) # main$",
+        r"(?m)^        uses: codeandsolder/ci-workflows/\.github/actions/cargo-release-quarantine@([0-9a-f]{40}) # ci-release$",
     )?;
     let revision = quarantine
         .captures(workflow)

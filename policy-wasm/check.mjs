@@ -167,7 +167,8 @@ if (report.violations.length > 0) {
       console.error('rust-skills2: ' + policy.Err.replaceAll('/workspace/', root + path.sep));
       process.exitCode = 2;
     } else if (Array.isArray(policy?.Ok) && policy.Ok.length > 0) {
-      for (const row of policy.Ok) console.log(row.policy + '\t' + row.spec);
+      const visibility = report.explicit_visibility ? 'explicit' : 'standard';
+      for (const row of policy.Ok) console.log(row.policy + '\t' + row.spec + '\t' + visibility);
     } else {
       throw new Error('workspace policy did not return selected packages');
     }

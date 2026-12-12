@@ -38,8 +38,19 @@ and stale lint expectations. Checked-in generated Rust can opt into an exact-fil
 lint boundary via package metadata; the generated file still runs through strict
 Clippy. See [docs/strict-ci.md](./docs/strict-ci.md) for the policy and
 customization points.
+\nFor parallel implementation or lint-debt work, see [campaign coordination](./docs/lint-campaign.md).
 
-The reusable gate also publishes a **non-blocking RustSec and unused-dependency report** using the shared `cargo-deny` and `cargo-machete` scanners, without a second compilation pass. Set `dependency-quality: false` on redundant target-matrix legs to avoid duplicate scanning.
+The reusable gate also publishes a **mandatory dependency-consolidation check** and advisory RustSec and unused-dependency reports using the shared `cargo-deny`, `cargo-machete` and checksum-pinned prebuilt `cargo-anoint` scanners, without a second compilation pass. Set `dependency-quality: false` on redundant target-matrix legs to avoid duplicate scanning.
+
+The blocking release-license check is separate from that informational report. It
+rejects unavoidable GPL or AGPL licenses in the normal Cargo dependency graph
+for the selected workspace packages, features, and target. Build, development
+and proc-macro edges are excluded; SPDX alternatives such as `MIT OR GPL-2.0-only`
+are evaluated as alternatives, not substring matches. LGPL and undeclared
+licenses are reported for review; GPL exceptions are not implicitly approved.
+This is a Rust dependency check, not a native binary, vendored-source, or
+non-Rust license certification. It does not police the root project's own license.
+
 
 Migrating a codebase? Start with [Rust 1.99 → 1.100](./docs/migration-rust-1.99-to-1.100.md) for the current stable upgrade, or the historical [Rust 1.88 → 1.99 guide](./docs/migration-rust-1.88-to-1.99.md).
 

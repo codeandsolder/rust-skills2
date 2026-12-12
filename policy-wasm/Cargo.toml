@@ -14,3 +14,5 @@ shlex = "2"
 
 [profile.release]
 lto = "thin"
+# Source locations are part of the guest bytes, even without debuginfo.
+trim-paths = "all"

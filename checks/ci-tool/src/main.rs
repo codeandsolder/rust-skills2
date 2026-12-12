@@ -4,11 +4,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
     let root = PathBuf::from(
         args.next()
-            .ok_or("usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|analyze [--check]")?,
+            .ok_or("usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|contracts|analyze [--check]")?,
     );
     let action = args
         .next()
-        .ok_or("usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|analyze [--check]")?;
+        .ok_or("usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|contracts|analyze [--check]")?;
     match action.as_str() {
         "validate" if args.next().is_none() => rust_skills_ci::validate(&root),
         "inventory" if args.next().is_none() => rust_skills_ci::inventory(&root),
@@ -19,6 +19,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             let file = PathBuf::from(args.next().ok_or("usage: rust-skills-ci ROOT cancellation OUTPUT")?);
             if args.next().is_some() { return Err("unexpected cancellation arguments".into()); }
             rust_skills_ci::cancellation::generate(&root, &file)
+        },
+        "contracts" => {
+            let target = args.next().ok_or("usage: rust-skills-ci ROOT contracts TARGET")?;
+            if args.next().is_some() { return Err("unexpected contract arguments".into()); }
+            rust_skills_ci::contracts::run(&root, &target, &env::current_exe()?)
         },
         "generate" => {
             let output = match args.next().as_deref() {
@@ -44,7 +49,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             rust_skills_ci::index(&root, check)
         }
         _ => Err(
-            "usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|analyze [--check]".into(),
+            "usage: rust-skills-ci ROOT validate|index|inventory|pins|generate|ambient|cancellation|contracts|analyze [--check]".into(),
         ),
     }
 }

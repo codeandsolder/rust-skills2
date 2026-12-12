@@ -2,12 +2,20 @@
 set -euo pipefail
 
 MODE=lint
-if [[ $# == 1 && $1 == --probe ]]; then
-    MODE=probe
-elif (( $# != 0 )); then
-    echo "usage: strict_python.sh [--probe]" >&2
-    exit 2
-fi
+SOURCE_MANIFEST=""
+while (( $# )); do
+    case "$1" in
+        --probe) MODE=probe; shift ;;
+        --source-manifest)
+            if (( $# < 2 )) || [[ -z "$2" || -n "$SOURCE_MANIFEST" ]]; then
+                echo "rust-skills2: expected one nonempty source manifest path" >&2
+                exit 2
+            fi
+            SOURCE_MANIFEST=$(realpath -- "$2")
+            shift 2 ;;
+        *) echo "usage: strict_python.sh [--probe] [--source-manifest PATH]" >&2; exit 2 ;;
+    esac
+done
 
 ROOT="${RUST_SKILLS2_REPOSITORY_ROOT:-${GITHUB_WORKSPACE:-$(pwd)}}"
 ACTION_DIR="${RUST_SKILLS2_PYTHON_ACTION_DIR:-}"
@@ -40,8 +48,26 @@ trap cleanup_python_envs EXIT
 
 # Capture the producer status before treating an empty inventory as a no-op.
 # Process substitution alone loses Git errors.
-git ls-files -z -- '*.py' '*.pyi' '*.pyw' > "$TEMP_ROOT/inventory"
+git ls-files -z -- ':(icase,glob)**/*.py' ':(icase,glob)**/*.pyi' ':(icase,glob)**/*.pyw' > "$TEMP_ROOT/inventory"
 mapfile -d '' PYTHON_FILES < "$TEMP_ROOT/inventory"
+if [[ -n "$SOURCE_MANIFEST" ]]; then
+    # The source-quality detector supplies a selected subset of tracked files.
+    # Reject malformed, duplicated or untracked paths rather than silently
+    # treating a broken manifest as an empty inventory.
+    jq -e 'type == "object" and .format == 1 and (.python | type == "array") and all(.python[]; type == "string" and length > 0 and (contains("\u0000") | not))' "$SOURCE_MANIFEST" >/dev/null
+    jq -j '.python[] | ., "\u0000"' "$SOURCE_MANIFEST" > "$TEMP_ROOT/selected"
+    declare -A TRACKED_PYTHON=() SELECTED_PYTHON=()
+    for path in "${PYTHON_FILES[@]}"; do TRACKED_PYTHON["$path"]=1; done
+    mapfile -d '' PYTHON_FILES < "$TEMP_ROOT/selected"
+    root_real=$(pwd -P)
+    for path in "${PYTHON_FILES[@]}"; do
+        if [[ ! ${TRACKED_PYTHON[$path]+present} || ${SELECTED_PYTHON[$path]+present} || ! -f "$path" || -L "$path" || $(realpath -- "$path") != "$root_real/"* ]]; then
+            printf 'rust-skills2: invalid selected Python path: %q\n' "$path" >&2
+            exit 2
+        fi
+        SELECTED_PYTHON["$path"]=1
+    done
+fi
 rm -- "$TEMP_ROOT/inventory"
 if (( ${#PYTHON_FILES[@]} == 0 )); then
     echo "rust-skills2: no tracked Python files; Python policy is a no-op" >&2
@@ -149,14 +175,14 @@ uvx --from ruff ruff check \
     --no-force-exclude \
     --no-cache \
     --output-format github \
-    "${PYTHON_FILES[@]}"
+    -- "${PYTHON_FILES[@]}"
 
 echo "rust-skills2: ruff format --check"
 uvx --from ruff ruff format \
     --check \
     --no-cache \
     --no-force-exclude \
-    "${PYTHON_FILES[@]}"
+    -- "${PYTHON_FILES[@]}"
 
 # Type-check each file in the nearest Python project so monorepos and nested
 # tooling projects resolve the dependencies that actually belong to them. Each
@@ -217,7 +243,7 @@ run_ty() {
     else
         command+=(--project "$ROOT")
     fi
-    command+=("$@")
+    command+=(-- "$@")
     printf 'rust-skills2:'
     printf ' %q' "${command[@]}"
     printf '\n'

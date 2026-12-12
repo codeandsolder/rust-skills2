@@ -8,7 +8,7 @@ pub fn value() -> bool {
 mod tests {
     #[test]
     fn inherited_test_can_unwrap() {
-        let value = Some(1_u8);
+        let value = "1".parse::<u8>();
         assert_eq!(value.unwrap(), 1);
     }
 }

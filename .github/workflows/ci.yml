@@ -13,29 +13,55 @@ permissions:
   contents: read
 
 jobs:
+  compiler:
+    name: Resolve one quarantined compiler
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      channel: ${{ steps.compiler.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Resolve one quarantined compiler
+        id: compiler
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
+
+  dependency-scan:
+    uses: codeandsolder/ci-workflows/.github/workflows/rust-dependency-gate.yml@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
+    with:
+      working-directories: '["checks","checks/ci-tool","checks/nightly","policy-wasm","skill-pack"]'
+
   checks:
+    needs: [dependency-scan, compiler]
+    if: ${{ always() && !cancelled() }}
     name: Validate & compile-check
     runs-on: ubuntu-latest
     steps:
+      - name: Require own workspace dependency scan
+        if: needs.dependency-scan.result != 'success' || needs.compiler.result != 'success'
+        shell: bash
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Enforce PR workflow supersession across all caller workflows
-        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        uses: codeandsolder/ci-workflows/.github/actions/workflow-concurrency-policy@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
 
-      - name: Resolve one quarantined compiler
-        id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: ${{ steps.compiler.outputs.channel }}
+          toolchain: ${{ needs.compiler.outputs.channel }}
           targets: x86_64-unknown-linux-gnu,wasm32-wasip1
           components: clippy,rustfmt
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        id: cache
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
         with:
-          rust-toolchain: ${{ steps.compiler.outputs.channel }}
+          rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
-      - name: Verify informational dependency scan wiring
-        run: node --test checks/dependency-quality-workflow.test.mjs
+      - name: Verify mandatory dependency scan wiring
+        run: |
+          node --test checks/dependency-quality-workflow.test.mjs checks/release-licenses.test.mjs
+          bash checks/materialize-clippy-policy.test.sh
       # The exact same command contributors run locally.
       - name: Run checks
         env:
@@ -46,7 +72,7 @@ jobs:
       - name: Build portable source policy
         shell: bash
         run: |
-          cargo test --locked --manifest-path policy-wasm/Cargo.toml --target-dir "$RUNNER_TEMP/source-policy"
+          cargo test --locked --manifest-path policy-wasm/Cargo.toml --lib --bins --target-dir "$RUNNER_TEMP/source-policy"
           cargo build --locked --release --target wasm32-wasip1 --manifest-path policy-wasm/Cargo.toml --target-dir "$RUNNER_TEMP/source-policy"
       - name: Upload portable policy for cross-platform validation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -57,57 +83,62 @@ jobs:
       - name: Validate rebuilt and bundled policy
         shell: bash
         run: |
+          cargo test --locked --manifest-path policy-wasm/Cargo.toml --test source_policy_golden --target-dir "$RUNNER_TEMP/source-policy"
           node --test policy-wasm/gitlink.test.mjs
           node --test policy-wasm/token-golden.test.mjs
-          node checks/compare_workspace_policy.mjs "${{ steps.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm"
-          node policy-wasm/package.mjs verify "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm" "${{ steps.compiler.outputs.channel }}"
-          node checks/compare_workspace_policy.mjs "${{ steps.compiler.outputs.channel }}" policy-wasm/module.json
+          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm"
+          node policy-wasm/package.mjs verify "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm" "${{ needs.compiler.outputs.channel }}"
+          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" policy-wasm/module.json
       - name: Strict lint portable policy
         shell: bash
         env:
           RUST_SKILLS2_WORKING_DIRECTORY: policy-wasm
           CARGO_TARGET_DIR: ${{ runner.temp }}/source-policy
         run: |
-          bash scripts/strict_clippy.sh --toolchain "${{ steps.compiler.outputs.channel }}"
+          bash scripts/strict_clippy.sh --toolchain "${{ needs.compiler.outputs.channel }}"
 
       - name: Strict lint native Rust CI tooling
         shell: bash
         env:
           RUST_SKILLS2_WORKING_DIRECTORY: checks/ci-tool
           CARGO_TARGET_DIR: ${{ runner.temp }}/ci-tool
-        run: bash scripts/strict_clippy.sh --toolchain "${{ steps.compiler.outputs.channel }}"
+        run: bash scripts/strict_clippy.sh --toolchain "${{ needs.compiler.outputs.channel }}"
 
       - name: Finalize mandatory sccache
-        if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        if: always() && steps.cache.outcome == 'success'
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
 
   cargo-release-age:
     if: github.event_name == 'pull_request'
-    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+    uses: codeandsolder/ci-workflows/.github/workflows/cargo-release-quarantine.yml@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
 
   portable-source-policy:
+    needs: compiler
     name: Portable source policy (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+        # These checks validate OS portability, not CPU-specific execution.
+        # Preserve the required OS check names while using the Intel pool.
+        include:
+          - os: macos-15
+            runner: macos-15-intel
+          - os: windows-2025
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Resolve one quarantined compiler
-        id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: ${{ steps.compiler.outputs.channel }}
+          toolchain: ${{ needs.compiler.outputs.channel }}
           components: clippy
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
         with:
-          rust-toolchain: ${{ steps.compiler.outputs.channel }}
+          rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
       - name: Native Rust rules and compiler evidence regression tests
         shell: bash
@@ -121,13 +152,14 @@ jobs:
       - name: Validate the exact bundled artifact
         shell: bash
         run: |
-          node checks/compare_workspace_policy.mjs "${{ steps.compiler.outputs.channel }}" policy-wasm/module.json
+          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" policy-wasm/module.json
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
 
   strict-gate-self-test:
+    needs: compiler
     name: Strict reusable gate self-test
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -136,9 +168,6 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Resolve one quarantined compiler
-        id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
 
       - name: Source-only lint policy action accepts generated-boundary fixture
         uses: ./.github/actions/source-lint-policy
@@ -159,7 +188,7 @@ jobs:
           test -f "$gate/.github/actions/rust-strict/clippy.toml"
           test ! -e "$gate/policy-wasm/src"
           cd checks/fixtures/strict-ci-generated-boundary
-          node "$gate/policy-wasm/check.mjs" "$gate/policy-wasm/module.json" "${{ steps.compiler.outputs.channel }}" false --all-targets
+          node "$gate/policy-wasm/check.mjs" "$gate/policy-wasm/module.json" "${{ needs.compiler.outputs.channel }}" false --all-targets
 
       - name: Python gate skips setup for a Rust-only checkout
         id: no-python
@@ -193,6 +222,10 @@ jobs:
         run: |
           test "${{ steps.no-python.outputs.has-python }}" = false
           test "${{ steps.python-present.outputs.has-python }}" = true
+
+      - name: Scoped Python manifest preserves tracked-source and strict policy checks
+        shell: bash
+        run: bash scripts/strict_python_manifest.test.sh
 
       - name: Python gate resolves locked project dependencies without polluting the checkout
         shell: bash
@@ -266,10 +299,39 @@ jobs:
           echo "Python gate correctly rejected a ty violation"
 
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
         with:
-          rust-toolchain: ${{ steps.compiler.outputs.channel }}
+          rust-toolchain: ${{ needs.compiler.outputs.channel }}
           rustflags: ""
+
+      - name: Split strict phases preserve the real gate and reject mismatched plans
+        shell: bash
+        env:
+          RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-pass
+          RUST_SKILLS2_CARGO_ARGS: "--locked --all-targets"
+          STRICT_TOOLCHAIN: ${{ needs.compiler.outputs.channel }}
+        run: |
+          set -euo pipefail
+          plan_dir="$(mktemp -d "$RUNNER_TEMP/strict-phases.XXXXXX")"
+          trap 'rm -rf -- "$plan_dir"' EXIT
+          rustup component add --toolchain "$STRICT_TOOLCHAIN" rustfmt
+          strict=(bash scripts/strict_clippy.sh --toolchain "$STRICT_TOOLCHAIN")
+          "${strict[@]}" --phase format
+          "${strict[@]}" --phase preflight --plan "$plan_dir/pass"
+          if RUST_SKILLS2_CARGO_ARGS="--locked --lib" "${strict[@]}" --phase compile --plan "$plan_dir/pass"; then
+            echo "Compilation accepted a plan from another selector" >&2
+            exit 1
+          fi
+          if "${strict[@]}" --phase compile --plan "$plan_dir/absent"; then
+            echo "Compilation accepted an absent plan" >&2
+            exit 1
+          fi
+          "${strict[@]}" --phase compile --plan "$plan_dir/pass"
+          if RUST_SKILLS2_WORKING_DIRECTORY=checks/fixtures/strict-ci-blocked-allow "${strict[@]}" --phase preflight --plan "$plan_dir/blocked"; then
+            echo "Preflight accepted a forbidden source suppression" >&2
+            exit 1
+          fi
+          test ! -e "$plan_dir/blocked"
 
       - name: Attribute notes and reasons pass
         uses: ./.github/actions/rust-strict
@@ -313,6 +375,10 @@ jobs:
           [[ "$output" == *'suppressing clippy::deprecated_attributes_without_note would weaken suppression policy'* ]]
           [[ "$output" == *'suppressing clippy::must_use_without_reason would weaken suppression policy'* ]]
 
+      - name: Conflicting visibility rules select one coherent strict policy
+        shell: bash
+        run: bash checks/test_visibility_policy.sh "${{ needs.compiler.outputs.channel }}"
+
       - name: Passing fixture
         uses: ./.github/actions/rust-strict
         with:
@@ -333,19 +399,19 @@ jobs:
           cargo-args: "--locked --all-targets"
           allow-test-panics: "true"
 
-      - name: Workspace members inherit strict policy with package test override
+      - name: Package metadata enables test panics in a selected scope
         uses: ./.github/actions/rust-strict
         with:
           working-directory: checks/fixtures/strict-ci-workspace-overrides
-          cargo-args: "--locked --workspace --all-targets"
+          cargo-args: "--locked --package legacy-member --all-targets"
 
-      - name: Workspace test default may be strengthened per package
+      - name: Workspace test default applies to a selected scope
         uses: ./.github/actions/rust-strict
         with:
           working-directory: checks/fixtures/strict-ci-workspace-default-panics
-          cargo-args: "--locked --workspace --all-targets"
+          cargo-args: "--locked --package legacy-member --all-targets"
 
-      - name: Package test override does not relax sibling workspace members
+      - name: Mixed workspace test policies are rejected before compilation
         shell: bash
         env:
           RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-workspace-overrides-blocked
@@ -353,11 +419,36 @@ jobs:
           RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
         run: |
           set -euo pipefail
-          if bash scripts/strict_clippy.sh; then
-            echo "package test override unexpectedly relaxed a strict sibling" >&2
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "mixed test policy unexpectedly accepted" >&2
             exit 1
           fi
-          echo "package test override stayed scoped to its workspace member"
+          printf '%s\n' "$output"
+          [[ "$output" == *'conflicting test-panic policies in selected packages'* ]]
+          [[ "$output" != *'rust-skills2: cargo +'*' clippy '* ]]
+
+      - name: Explicit strict package rejects unwrap
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-workspace-overrides-blocked
+          RUST_SKILLS2_CARGO_ARGS: "--locked --package strict-member --all-targets"
+          RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
+        run: |
+          set -euo pipefail
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "strict package unexpectedly allowed unwrap" >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'used `unwrap()` on a `Result` value'* ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Test panic opt-in still rejects production expect
         shell: bash
@@ -388,6 +479,33 @@ jobs:
             exit 1
           fi
           echo "test-panic opt-in preserved test correctness policy"
+
+      - name: Test panic opt-in retains style safety and expectation lints
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_SKILLS2_WORKING_DIRECTORY: checks/fixtures/strict-ci-test-correctness-blocked
+          RUST_SKILLS2_CARGO_ARGS: "--locked --test other_policy"
+          RUST_SKILLS2_ALLOW_TEST_PANICS: "true"
+          RUST_SKILLS2_ACTION_DIR: ${{ github.workspace }}/.github/actions/rust-strict
+        run: |
+          set -euo pipefail
+          if output=$(bash scripts/strict_clippy.sh 2>&1); then
+            echo "test panic opt-in weakened unrelated policy" >&2
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'clippy::items-after-statements'* ]]
+          [[ "$output" == *'clippy::undocumented-unsafe-blocks'* ]]
+          [[ "$output" == *'clippy::missing-safety-doc'* ]]
+          [[ "$output" == *'unfulfilled-lint-expectations'* ]]
+          invocations=0
+          while IFS= read -r line; do
+            if [[ "$line" == 'rust-skills2: cargo +'*' clippy '* ]]; then
+              invocations=$((invocations + 1))
+            fi
+          done <<< "$output"
+          [[ $invocations == 1 ]]
 
       - name: Reasoned large-enum performance tradeoff may stay inline
         uses: ./.github/actions/rust-strict
@@ -681,7 +799,43 @@ jobs:
           cargo-args: "--locked --package strict-ci-pass --all-targets"
 
 
+      - name: Temporary lint campaign concurrency and gate self-test
+        run: bash checks/test_lint_campaign.sh "${{ needs.compiler.outputs.channel }}"
+
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@25d6a3701f7da8aaaf21821db2c49ead32fbdcf2 # main
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
 
+
+  promote-policy-source:
+    name: Promote validated policy sources
+    needs: [dependency-scan, checks, portable-source-policy, strict-gate-self-test]
+    if: always() && !cancelled() && needs.dependency-scan.result == 'success' && needs.checks.result == 'success' && needs.portable-source-policy.result == 'success' && needs.strict-gate-self-test.result == 'success' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    concurrency:
+      group: strict-policy-source-promotion
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Advance only for actual policy changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]] || exit 0
+          if git show-ref --verify --quiet refs/remotes/origin/ci-policy; then
+            git merge-base --is-ancestor origin/ci-policy "$GITHUB_SHA"
+            # Shared CI SHA-only changes are not policy changes. This breaks
+            # reciprocal update churn without freezing real policy revisions.
+            if git diff --quiet -I '^[[:space:]]*uses:[[:space:]]*codeandsolder/ci-workflows/[^@]+@[a-f0-9]{40}[[:space:]]+# (main|ci-release)[[:space:]]*$' origin/ci-policy "$GITHUB_SHA" -- .github/actions .github/workflows/strict-rust.yml scripts policy-wasm rules SKILL.md rust-toolchain.toml; then
+              exit 0
+            fi
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/ci-policy" -f sha="$GITHUB_SHA" -F force=false >/dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/ci-policy -f sha="$GITHUB_SHA" >/dev/null
+          fi

@@ -79,7 +79,7 @@ fn matches(package: &Package, spec: &str) -> bool {
             .is_some_and(|(name, version)| name == package.name && version == package.version)
 }
 
-fn select<'a>(packages: &'a [Package], request: &Request) -> Result<Vec<&'a Package>, String> {
+pub fn select<'a>(packages: &'a [Package], request: &Request) -> Result<Vec<&'a Package>, String> {
     let selectors = Selectors::parse(&request.cargo_args)?;
     let mut explicit = BTreeSet::new();
     for spec in selectors.packages {
