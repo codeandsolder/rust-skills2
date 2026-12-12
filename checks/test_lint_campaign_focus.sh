@@ -129,7 +129,7 @@ cmp "$pending" "$journal/new-queue/000000004.json"
 jq '.smoke.command += "; true" | .focused["000000004"]={kind:"custom",command:"test -f fourth.md"}' "$tmp/good.json" >"$tmp/rollback.json"
 touch "$state/migrating"
 run migrate "$tmp/rollback.json"
-rollback=$(find "$state/migrations" -name committed -printf '%h\n' | rg -v -F "$journal")
+rollback=$(find "$state/migrations" -name committed ! -path "$journal/committed" -printf '%h\n')
 rm "$rollback/committed"
 printf '%s\n' "${rollback##*/}" >"$state/migration-active"
 touch "$state/migrating"
