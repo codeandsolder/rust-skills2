@@ -7,6 +7,8 @@ on:
       - LICENSE
       - "rules/**"
       - "skill-pack/**"
+      - "scripts/run-wasi.sh"
+      - "scripts/wasmer-runtime.sh"
       - rust-toolchain.toml
       - .gitattributes
       - ".github/actions/rust-strict/**"
@@ -37,14 +39,14 @@ jobs:
           persist-credentials: false
       - name: Resolve one quarantined compiler
         id: compiler
-        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@340cae526de957da45896ceb09e7478efe50720a # ci-release
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.compiler.outputs.channel }}
           targets: wasm32-wasip1
           components: clippy,rustfmt
       - name: Setup mandatory sccache
-        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/setup-sccache@340cae526de957da45896ceb09e7478efe50720a # ci-release
         with:
           rust-toolchain: ${{ steps.compiler.outputs.channel }}
           rustflags: ""
@@ -53,8 +55,8 @@ jobs:
         run: |
           cargo test --locked --manifest-path skill-pack/Cargo.toml --target-dir "$RUNNER_TEMP/skill-pack-target"
           cargo build --locked --release --target wasm32-wasip1 --manifest-path skill-pack/Cargo.toml --target-dir "$RUNNER_TEMP/skill-pack-target"
-          node skill-pack/test.mjs "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm"
-          node skill-pack/run.mjs "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm" . dist
+          bash skill-pack/test.sh "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm"
+          bash skill-pack/run.sh "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm" . dist
       - name: Strict lint skill packer
         uses: ./.github/actions/rust-strict
         env:
@@ -81,7 +83,7 @@ jobs:
 
       - name: Finalize mandatory sccache
         if: always()
-        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@aa95065490668c0bbbe620ac5a3c40b23def0da7 # ci-release
+        uses: codeandsolder/ci-workflows/.github/actions/finalize-sccache@340cae526de957da45896ceb09e7478efe50720a # ci-release
 
   portable:
     name: Portable skill package (${{ matrix.os }})
@@ -113,8 +115,8 @@ jobs:
       - name: Compare exact package bytes with Linux
         shell: bash
         run: |
-          node skill-pack/test.mjs "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm"
-          node skill-pack/run.mjs "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm" . "$RUNNER_TEMP/skill-pack-check"
+          bash skill-pack/test.sh "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm"
+          bash skill-pack/run.sh "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm" . "$RUNNER_TEMP/skill-pack-check"
           for name in rust-skills.zip rust-skills.skill SHA256SUMS; do
             cmp "$RUNNER_TEMP/skill-pack-reference/$name" "$RUNNER_TEMP/skill-pack-check/$name"
           done
