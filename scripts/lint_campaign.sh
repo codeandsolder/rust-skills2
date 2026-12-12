@@ -15,15 +15,21 @@ Usage:
   lint_campaign.sh coordinate STATE REGISTRY
   lint_campaign.sh queue-plan STATE
   lint_campaign.sh amend-issues STATE MANIFEST
+  lint_campaign.sh retire-issue STATE ISSUE_ID REASON
   lint_campaign.sh refresh STATE
   lint_campaign.sh status STATE
   lint_campaign.sh claim STATE WORKER [LINT_BUDGET=20] [PATH_PREFIX] [MAX_FILES=4]
   lint_campaign.sh extend STATE WORKER FILE...
   lint_campaign.sh heartbeat STATE WORKER
+  lint_campaign.sh worker-run STATE WORKER COMMAND...
   lint_campaign.sh hardware-acquire STATE WORKER MINUTES SCOPE DEVICE...
   lint_campaign.sh hardware-status STATE
+  lint_campaign.sh hardware-waiting STATE
+  lint_campaign.sh hardware-cancel STATE WORKER
   lint_campaign.sh hardware-renew STATE WORKER RECEIPT MINUTES
   lint_campaign.sh hardware-run STATE WORKER RECEIPT COMMAND...
+  lint_campaign.sh hardware-hold STATE WORKER RECEIPT REASON DEVICE...
+  lint_campaign.sh hardware-unhold STATE WORKER RECEIPT RECOVERY_EVIDENCE DEVICE...
   lint_campaign.sh hardware-release STATE WORKER RECEIPT
   lint_campaign.sh checkpoint STATE WORKER
   lint_campaign.sh publish STATE WORKER [FOCUSED_TEST_COMMAND]  # enqueue only
@@ -57,6 +63,7 @@ compiler installation for every worker and validator. An active campaign
 can adopt an isolated home with upgrade, only if its compiler versions match.
 Cargo compilation concurrency defaults to 32 and is clamped to at least 16.
 Editor claims expire after 15 minutes of inactivity; heartbeat renews a claim.
+worker-run holds the original editor lock throughout a foreground command.
 Expired claim records and worktrees are retained for recovery.
 HELP
 }
@@ -556,6 +563,10 @@ case "$action" in
         [[ $# == 1 ]] || die "amend-issues requires MANIFEST"
         amend_issues "$1"
         ;;
+    retire-issue)
+        [[ $# == 2 ]] || die "retire-issue requires ISSUE_ID REASON"
+        retire_issue "$1" "$2"
+        ;;
     claim-issue)
         [[ $# -ge 1 && $# -le 2 ]] || die "claim-issue requires WORKER [ISSUE_ID]"
         claim_issue "${2:-}" "$1"
@@ -604,6 +615,9 @@ case "$action" in
         record="$state/queue/$job.json"
         lock_claims
         [[ -f "$record" && "$(jq -er .status "$record")" == failed ]] || die "job not failed"
+        if [[ -f "$state/issues.json" ]] && jq -e --arg issue "$(jq -r .issue "$record")" 'any(.[]; .id==$issue and has("retired"))' "$state/issues.json" >/dev/null; then
+            die "issue retired"
+        fi
         claim="$state/claims/$worker.json"
         expire_claim "$claim" "$(date +%s)"
         expire_claims
@@ -748,6 +762,15 @@ case "$action" in
         [[ $# == 0 ]] || die "hardware-status takes no arguments"
         hardware_status
         ;;
+    hardware-waiting)
+        [[ $# == 0 ]] || die "hardware-waiting takes no arguments"
+        hardware_waiting
+        ;;
+    hardware-cancel)
+        [[ $# == 1 ]] || die "hardware-cancel requires WORKER"
+        load_worker "$1"
+        hardware_cancel
+        ;;
     hardware-renew)
         [[ $# == 3 ]] || die "hardware-renew requires WORKER RECEIPT MINUTES"
         load_worker "$1"; shift
@@ -758,6 +781,11 @@ case "$action" in
         load_worker "$1"; shift
         hardware_run "$@"
         ;;
+    hardware-hold|hardware-unhold)
+        [[ $# -ge 4 ]] || die "$action requires WORKER RECEIPT REASON DEVICE..."
+        load_worker "$1"; shift
+        hardware_change_hold "${action#hardware-}" "$@"
+        ;;
     hardware-release)
         [[ $# == 2 ]] || die "hardware-release requires WORKER RECEIPT"
         worker=$1; lock_worker
@@ -767,6 +795,14 @@ case "$action" in
         [[ $# -eq 1 ]] || die "heartbeat requires WORKER"
         load_worker "$1"
         cat "$claim"
+        ;;
+    worker-run)
+        [[ $# -ge 2 ]] || die "worker-run requires WORKER COMMAND..."
+        load_worker "$1"; shift
+        # The outer shell retains the worker lock and exit heartbeat.
+        # Execute in a subshell so even a command that uses exec or exit
+        # cannot replace that lease owner.
+        (cd "$work"; "$@")
         ;;
     checkpoint)
         [[ $# -eq 1 ]] || die "checkpoint requires WORKER"
@@ -783,7 +819,9 @@ case "$action" in
         if [[ -f "$state/issues.json" ]]; then
             [[ $# == 2 && -n "$focused" && "$focused" != : ]] || die "issue submission requires focused regression command"
         fi
-        load_worker "$1"; hardware_require_released "$worker"; check_tools; clean_at "$work"
+        load_worker "$1"; hardware_require_released "$worker"
+        if [[ -f "$state/issues.json" ]]; then hardware_require_no_holds "$(hardware_issue)"; fi
+        check_tools; clean_at "$work"
         enqueue
         ;;
     release)
@@ -815,6 +853,7 @@ case "$action" in
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
         hardware_require_released
+        hardware_require_no_holds
         tip=$(remote_tip)
         printf '%s\n' "$tip" >"$state/stopped"
         if [[ -d "$workroot/.validator" ]]; then git_repo worktree remove "$workroot/.validator"; fi
@@ -836,6 +875,7 @@ case "$action" in
         claims=("$state/claims/"*.json)
         (("${#claims[@]}" == 0)) || die "active claims remain"
         hardware_require_released
+        hardware_require_no_holds
         require_finished_issues
         tip=$(remote_tip)
         temporary=$(mktemp -d "$workroot/.finish.XXXXXX")

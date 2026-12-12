@@ -2,7 +2,7 @@
 # Reuse the shared provider's exact portable installer, not a second runtime
 # version/digest table. The reviewed script and the runtime are both pinned.
 set -euo pipefail
-revision=2dc0e4afc520b2303bc2e6a479b14d0e5b1716a1
+revision=340cae526de957da45896ceb09e7478efe50720a
 digest=f9b3ceec235ec1868f04257436d3d26d498c841d0fe2ac74ac1c17be8330fda8
 directory="${RUNNER_TEMP:-$HOME/tools}/shared-ci-runtime"
 mkdir -p "$directory"

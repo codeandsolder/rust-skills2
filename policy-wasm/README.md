@@ -17,8 +17,8 @@ exercises the same bundled guest.
 From a consuming Rust workspace with the selected nightly and Clippy installed:
 
 ```sh
-bash /path/to/rust-skills2/policy-wasm/host.sh check nightly-2026-11-19
-bash /path/to/rust-skills2/policy-wasm/host.sh licenses nightly-2026-11-19 --locked --workspace
+bash /path/to/rust-skills2/policy-wasm/host.sh check nightly-2026-12-03
+bash /path/to/rust-skills2/policy-wasm/host.sh licenses nightly-2026-12-03 --locked --workspace
 ```
 
 ## Updating and verifying the bundle
@@ -27,13 +27,13 @@ Use the repository's dated nightly and mandatory sccache configuration, with
 build output outside the checkout:
 
 ```sh
-rustup target add --toolchain nightly-2026-11-19 wasm32-wasip1 x86_64-unknown-linux-musl
-bash policy-wasm/build.sh nightly-2026-11-19 /path/to/build
-bash policy-wasm/build-host.sh nightly-2026-11-19 /path/to/build
-bash policy-wasm/package.sh pack guest /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
-bash policy-wasm/package.sh pack host /path/to/build/x86_64-unknown-linux-musl/release/source-policy-host nightly-2026-11-19
-bash policy-wasm/acceptance.test.sh nightly-2026-11-19 /path/to/build
-bash checks/compare_workspace_policy.sh nightly-2026-11-19 /path/to/build/debug/source-policy-host /path/to/build/wasm32-wasip1/release/source-policy.wasm policy-wasm/module.json
+rustup target add --toolchain nightly-2026-12-03 wasm32-wasip1 x86_64-unknown-linux-musl
+bash policy-wasm/build.sh nightly-2026-12-03 /path/to/build
+bash policy-wasm/build-host.sh nightly-2026-12-03 /path/to/build
+bash policy-wasm/package.sh pack guest /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-12-03
+bash policy-wasm/package.sh pack host /path/to/build/x86_64-unknown-linux-musl/release/source-policy-host nightly-2026-12-03
+bash policy-wasm/acceptance.test.sh nightly-2026-12-03 /path/to/build
+bash checks/compare_workspace_policy.sh nightly-2026-12-03 /path/to/build/debug/source-policy-host /path/to/build/wasm32-wasip1/release/source-policy.wasm policy-wasm/module.json
 ```
 
 The source and artifact digests bind the guest and host separately; CI verifies

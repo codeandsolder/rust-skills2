@@ -47,7 +47,9 @@ def cycle_blocked:
     error("queue receipt refers to an unknown issue")
   else . end
 | ([$receipts[] | select(.status == "published") | .reference] | unique) as $done
-| ($graph | with_entries(select(.key as $key | ($done | index($key)) == null))
+| ([.[] as $campaign | $campaign.tasks[] | select(has("retired"))
+    | reference($campaign.name; .id)]) as $retired
+| ($graph | with_entries(select(.key as $key | (($done + $retired) | index($key)) == null))
     | map_values(. - $done)) as $remaining
 | (reduce ($remaining | to_entries[]) as $task ({};
     reduce $task.value[] as $dep (.;
@@ -59,7 +61,7 @@ def cycle_blocked:
     | descendants($reverse; $key) as $dependants
     | (first($priorities | to_entries[]
         | .value as $target
-        | select(($done | index($target)) == null and
+        | select((($done + $retired) | index($target)) == null and
             ($target == $key or ($dependants | index($target)) != null))
         | {rank: (.key + 1), target: .value}) // null) as $priority
     | {key: $key, value: {
@@ -79,6 +81,7 @@ def cycle_blocked:
    cycle_blocked: $cycles,
    historical_unmet: [$done[] as $key | select(($graph[$key] - $done) != [])
        | {reference: $key, waiting_for: ($graph[$key] - $done)}],
+   retired: $retired,
    ranking: $ranking,
    jobs: $jobs,
    next: ([$jobs[] | select(.campaign == $current and .waiting_for == []

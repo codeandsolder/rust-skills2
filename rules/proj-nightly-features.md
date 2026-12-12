@@ -133,17 +133,18 @@ The 1.102 nightly library records stabilization of the following for 1.101; feat
 
 - `Result::into_ok` / `into_err` (`unwrap_infallible`): extract from an infallible result without a panic path; the other variant implements `Into<!>` (not merely any type that looks uninhabited).
 - `Vec::try_remove`: checked removal without an indexing panic.
-- `Arc::is_unique` / `Rc::is_unique`: uniqueness checks; not equivalent to a general proof based on an arbitrary reference count snapshot.
+- `Arc::is_unique` / `Rc::is_unique`: uniqueness checks; not equivalent to a general proof based on an arbitrary reference count snapshot. The promoted 2026-12-03 nightly still requires `#![feature(arc_is_unique)]`; verify stabilization against the actual pinned compiler.
 - `[T]::split_once` / `rsplit_once`: split at the first/last matching element.
 - Unsigned integer funnel shifts: prefer the native operations when two-word shift semantics match. Counts must be below the bit width for predictable behavior (overflow-checked builds panic on larger counts); unchecked variants require that bound for safety.
 - `#[optimize(...)]` (`optimize_attribute`): the language feature is accepted for 1.101 and already ungated on this nightly; verify supported arguments and optimization behavior.
 - Other source-level stabilization changes include `cstr_display`, `debug_closure_helpers`, `exclusive_wrapper`, `int_from_ascii`, `pointer_try_cast_aligned`, `ptr_cast_slice`, `string_into_chars`, and const collection length APIs.
 
-The following operations already compile without feature gates on the
-reviewed nightly. The older pinned stable compiler does not yet provide them.
+The following operations compile on the promoted nightly. The uniqueness
+checks still require an explicit library feature gate.
 
-<!-- rust-check: nightly; reason=1.101 stabilizations verified on 1.102 nightly without feature gates -->
+<!-- rust-check: nightly; reason=1.101 API contracts plus the still unstable arc_is_unique gate -->
 ```rust
+#![feature(arc_is_unique)]
 use std::{rc::Rc, sync::Arc};
 
 #[optimize(size)]
