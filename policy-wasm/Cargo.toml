@@ -16,3 +16,11 @@ shlex = "2"
 lto = "thin"
 # Source locations are part of the guest bytes, even without debuginfo.
 trim-paths = "all"
+
+[features]
+host = []
+
+[[bin]]
+name = "source-policy-host"
+path = "host/main.rs"
+required-features = ["host"]

@@ -128,7 +128,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/run-wasi.sh scripts/wasmer-runtime.sh \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -513,7 +513,7 @@ case "$action" in
         clean_policy
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
             git -C "$SKILLS" diff --quiet "$skills_revision" HEAD -- \
-                scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs policy-wasm .github/actions/rust-strict ||
+                scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/run-wasi.sh scripts/wasmer-runtime.sh policy-wasm .github/actions/rust-strict ||
                 die "lint policy changed; cannot reuse existing inventories"
         fi
         lock_claims
