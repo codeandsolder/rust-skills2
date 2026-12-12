@@ -33,12 +33,17 @@ cmp "$output/test-skill.zip" "$output/test-skill.skill"
 cp -R "$output" "$scratch/expected"
 pack "$output"
 diff -r "$scratch/expected" "$output"
-# Actual archive contents, not a second implementation of ZIP packing.
-if command -v unzip >/dev/null; then
+# Inspect the actual archive using the host's independent archive reader.
+# Apple's Info-ZIP build cannot faithfully display arbitrary UTF-8 names.
+# The system libarchive tar supports ZIP and preserves those names.
+if [[ $(uname -s) == Darwin ]]; then
+    LC_ALL=en_US.UTF-8 tar -tf "$output/test-skill.zip" | LC_ALL=C sort > "$scratch/entries"
+    LC_ALL=en_US.UTF-8 tar -xOf "$output/test-skill.zip" test-skill/rules/ordinary.md | cmp - "$root/rules/ordinary.md"
+else
     unzip -Z1 "$output/test-skill.zip" | LC_ALL=C sort > "$scratch/entries"
-    printf '%s\n' test-skill/LICENSE test-skill/SKILL.md test-skill/rules/nested/🦀.md test-skill/rules/ordinary.md | LC_ALL=C sort | diff - "$scratch/entries"
     unzip -p "$output/test-skill.zip" test-skill/rules/ordinary.md | cmp - "$root/rules/ordinary.md"
 fi
+printf '%s\n' test-skill/LICENSE test-skill/SKILL.md test-skill/rules/nested/🦀.md test-skill/rules/ordinary.md | LC_ALL=C sort | diff - "$scratch/entries"
 printf 'invalid header\n' > "$root/SKILL.md"
 reject "$output"
 diff -r "$scratch/expected" "$output"
