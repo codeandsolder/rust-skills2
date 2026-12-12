@@ -168,21 +168,14 @@ if [[ "$PHASE" != compile ]]; then
     # Mandatory release-license policy belongs to the strict implementation,
     # not any particular workflow wrapper. Each feature/target selection must
     # validate its own normal dependency graph before compilation.
-    LICENSE_POLICY="$ACTION_DIR/../../../scripts/release-licenses.mjs"
-    if [[ ! -f "$LICENSE_POLICY" ]]; then
-        echo "rust-skills2: release-license policy checker missing at $LICENSE_POLICY" >&2
-        exit 2
-    fi
-    node "$LICENSE_POLICY" "$TOOLCHAIN" "$PWD" "${CARGO_ARGS[*]}"
-
-    SOURCE_POLICY_SCRIPT="$ACTION_DIR/../../../policy-wasm/check.mjs"
+    SOURCE_POLICY_HOST="$ACTION_DIR/../../../policy-wasm/host.sh"
     SOURCE_POLICY_MODULE="$ACTION_DIR/../../../policy-wasm/module.json"
-    if [[ ! -f "$SOURCE_POLICY_SCRIPT" || ! -f "$SOURCE_POLICY_MODULE" ]]; then
-        echo "rust-skills2: source policy checker missing at $SOURCE_POLICY_SCRIPT" >&2
+    if [[ ! -f "$SOURCE_POLICY_HOST" || ! -f "$SOURCE_POLICY_MODULE" ]]; then
+        echo "rust-skills2: source policy host missing at $SOURCE_POLICY_HOST" >&2
         exit 2
     fi
-
-    POLICY_OUTPUT="$(node "$SOURCE_POLICY_SCRIPT" "$SOURCE_POLICY_MODULE" "$TOOLCHAIN" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[@]}")"
+    bash "$SOURCE_POLICY_HOST" licenses "$TOOLCHAIN" "${CARGO_ARGS[@]}"
+    POLICY_OUTPUT="$(bash "$SOURCE_POLICY_HOST" check "$TOOLCHAIN" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[@]}")"
     resolved_policy=$(resolve_test_policy "$POLICY_OUTPUT")
     IFS=$'\t' read -r TEST_POLICY VISIBILITY_POLICY <<< "$resolved_policy"
 
