@@ -28,6 +28,7 @@ for alias in nightly "$channel"; do
     ln -s "$(dirname "$(dirname "$compiler")")" "$tmp/rustup/toolchains/$alias-$host"
 done
 export RUSTUP_HOME="$tmp/rustup" RUSTUP_AUTO_INSTALL=0
+rustup set default-host "$host"
 export LINT_CAMPAIGN_NIGHTLY="$channel"
 bash "$SKILLS/checks/test_lint_campaign_leases.sh"
 bash "$SKILLS/checks/test_lint_campaign_hardware.sh"
@@ -97,6 +98,7 @@ for channel in nightly $(rustup toolchain list | sed -nE 's/^(nightly-[0-9]{4}-[
     compiler=$(rustup which --toolchain "$channel" rustc)
     ln -s "$(dirname "$(dirname "$compiler")")" "$pinned/toolchains/$channel-$host"
 done
+RUSTUP_HOME="$pinned" rustup set default-host "$host"
 jq -n --arg home "$pinned" --arg nightly "$LINT_CAMPAIGN_NIGHTLY" \
     --arg smoke "$(jq -er .smoke "$state/config.json")" \
     '{nightly:$nightly,rustup_home:$home,smoke:{kind:"custom",command:$smoke},focused:{}}' >"$tmp/migration.json"
