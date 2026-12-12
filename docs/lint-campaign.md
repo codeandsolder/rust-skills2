@@ -55,7 +55,11 @@ records in `STATE/migrations/`. Incompatible inventory snapshots are
 archived. If interrupted after preparation, leave the pause marker in place
 and rerun the identical specification with the same policy revision; the
 journal resumes without changing source identities or losing failure history.
-Only a completed migration clears the pause. Restart the validator afterward.
+If the new configuration cannot be applied, use `migrate STATE --rollback`
+to restore the old configuration, queue records, coordinator metadata and
+archived inventory without losing the journal. Rollback retains the pause
+so a corrected specification can be prepared. Only a completed migration
+clears the pause. Restart the validator afterward.
 
 From the **target repository**, with a published temporary branch:
 

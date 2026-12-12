@@ -37,7 +37,7 @@ Usage:
   lint_campaign.sh drain STATE                                # drain once
   lint_campaign.sh results STATE [WORKER]
   lint_campaign.sh recover STATE JOB WORKER
-  lint_campaign.sh migrate STATE SPECIFICATION.json
+  lint_campaign.sh migrate STATE SPECIFICATION.json | --rollback
   lint_campaign.sh retarget STATE TARGET
   lint_campaign.sh reconcile STATE
   lint_campaign.sh gc STATE [REVIEWED_BRANCH...]
@@ -521,7 +521,7 @@ case "$action" in
         ;;
     migrate)
         [[ $# == 1 ]] || die "migrate requires a JSON specification"
-        migrate_campaign "$(realpath -e "$1")"
+        if [[ "$1" == --rollback ]]; then rollback_migration; else migrate_campaign "$(realpath -e "$1")"; fi
         ;;
     coordinate)
         [[ $# == 1 ]] || die "coordinate requires REGISTRY"

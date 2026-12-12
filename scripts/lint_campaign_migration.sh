@@ -14,12 +14,14 @@ migration_preflight_source() (
     git_repo worktree add --quiet --detach "$temporary" "$revision"
     cd "$temporary" || exit
     focused_gate preflight "$focus"
+    clean_at "$temporary"
     if [[ "$status" != failed ]] && ! git_repo merge-base --is-ancestor "$revision" "$tip"; then
         # Test the current integrated tree when possible. A real Git
         # conflict remains a source conflict for the normal validator.
         git checkout --quiet --detach "$tip"
         if git -c user.name="Campaign migration" -c user.email="campaign@localhost" merge --no-edit --no-ff "$revision" >/dev/null 2>&1; then
             focused_gate preflight "$focus"
+            clean_at "$temporary"
         else
             [[ -n $(git diff --name-only --diff-filter=U) ]] || die "cannot construct migration candidate"
             say "source $revision conflicts with target; preserving its existing queue state"
@@ -47,6 +49,76 @@ migration_preflight_target() (
         bash "$SKILLS/scripts/lint_campaign_ci.sh" "$tip" "$target" "$SKILLS" "$provider" "$build/receipt.json" --preflight
     fi
 )
+migration_lock() {
+    validator_lock
+    coordinator=$(configured_coordinator)
+    if [[ -n "$coordinator" ]]; then
+        exec {coordinator_fd}>"$(dirname "$coordinator")/registry.lock"
+        flock -x "$coordinator_fd"
+    fi
+    lock_claims
+    # Older pinned worker processes do not yet hold operation.lock. Their
+    # existing per-worker locks still prevent migration during active work.
+    local worker_lock worker_guard
+    shopt -s nullglob
+    for worker_lock in "$state/locks/"*.lock; do
+        case "${worker_lock##*/}" in inventory-*|close-issue-*) continue ;; esac
+        exec {worker_guard}>"$worker_lock"
+        flock -xn "$worker_guard" || die "active worker operation: ${worker_lock##*/}"
+    done
+}
+migration_coordinator() {
+    local config_source=$1 mode=$2
+    [[ -n "$coordinator" ]] || return 0
+    if [[ "$mode" == restore ]]; then
+        jq --arg state "$state" --slurpfile old "$config_source" '
+            .repositories |= with_entries(if .value.state==$state then
+                .value |= (del(.nightly,.nightly_version,.rustup_home,.skills_revision,.smoke,.smoke_provider) + $old[0])
+            else . end)
+        ' "$coordinator" >"$coordinator.migration-tmp"
+    else
+        jq --arg state "$state" --slurpfile new "$config_source" '
+            .repositories |= with_entries(if .value.state==$state then
+                .value += ($new[0]|{nightly,nightly_version,rustup_home,skills_revision,smoke,smoke_provider})
+            else . end)
+        ' "$coordinator" >"$coordinator.migration-tmp"
+    fi
+    mv -- "$coordinator.migration-tmp" "$coordinator"
+}
+rollback_migration() {
+    local coordinator coordinator_fd digest journal record job
+    [[ -e "$state/migrating" && -f "$state/migration-active" ]] || die "no active paused migration to roll back"
+    migration_lock
+    digest=$(<"$state/migration-active")
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "invalid migration journal identity"
+    journal="$state/migrations/$digest"
+    [[ -f "$journal/prepared" && ! -f "$journal/committed" ]] || die "migration has already committed or journal is incomplete"
+    if ! cmp -s "$config" "$journal/old-config.json" && ! cmp -s "$config" "$journal/new-config.json"; then
+        die "live configuration changed during migration"
+    fi
+    shopt -s nullglob
+    for record in "$journal/old-queue/"*.json; do
+        job=${record##*/}
+        if ! cmp -s "$state/queue/$job" "$record" && ! cmp -s "$state/queue/$job" "$journal/new-queue/$job"; then
+            die "queue identity changed during paused migration: $job"
+        fi
+    done
+    touch "$journal/rolling-back"
+    for record in "$journal/old-queue/"*.json; do
+        migration_write "$record" "$state/queue/${record##*/}"
+    done
+    if [[ -d "$journal/inventory" ]]; then
+        [[ ! -d "$state/inventory" ]] || rmdir "$state/inventory" || die "new inventory must be reconciled before rollback"
+        mv -- "$journal/inventory" "$state/inventory"
+    fi
+    if [[ -n "$coordinator" ]]; then migration_coordinator "$journal/old-coordinator-metadata.json" restore; fi
+    migration_write "$journal/old-config.json" "$config"
+    touch "$journal/rolled-back"
+    rm -f -- "$state/migration-active"
+    # Preserve the pause and historical journal. Starting a new spec is an
+    # explicit decision, not an automatic retry of the old configuration.
+    say "migration rolled back; campaign remains paused; journal: $journal"
+}
 migrate_campaign() {
     local spec=$1 plan journal digest temporary tip provider replacement record job status focus revision
     local old_version old_revision coordinator coordinator_fd archive_inventory new_smoke
@@ -68,24 +140,15 @@ migrate_campaign() {
     digest=$(printf '%s\n%s' "$(git -C "$SKILLS" rev-parse HEAD)" "$plan" | sha256sum | cut -d' ' -f1)
     journal="$state/migrations/$digest"
     mkdir -p "$state/migrations"
-    validator_lock
-    coordinator=$(configured_coordinator)
-    if [[ -n "$coordinator" ]]; then
-        exec {coordinator_fd}>"$(dirname "$coordinator")/registry.lock"
-        flock -x "$coordinator_fd"
-    fi
-    lock_claims
-    # Older pinned worker processes do not yet hold operation.lock. Their
-    # existing per-worker locks still prevent migration during active work.
-    local worker_lock worker_guard
-    shopt -s nullglob
-    for worker_lock in "$state/locks/"*.lock; do
-        case "${worker_lock##*/}" in inventory-*|close-issue-*) continue ;; esac
-        exec {worker_guard}>"$worker_lock"
-        flock -xn "$worker_guard" || die "active worker operation: ${worker_lock##*/}"
-    done
+    migration_lock
     if [[ -f "$state/migration-active" && $(<"$state/migration-active") != "$digest" ]]; then
         die "resume the existing migration with its original specification"
+    fi
+    if [[ -f "$journal/rolling-back" && ! -f "$journal/rolled-back" ]]; then
+        die "resume interrupted rollback with migrate --rollback"
+    fi
+    if [[ -f "$journal/rolled-back" ]]; then
+        die "this specification was rolled back; prepare a revised specification"
     fi
     if [[ -f "$journal/committed" ]] && cmp -s "$config" "$journal/new-config.json"; then
         rm -f -- "$state/migration-active" "$state/migrating"
@@ -99,6 +162,12 @@ migrate_campaign() {
             trap 'rm -rf -- "$temporary"' EXIT
             mkdir "$temporary/old-queue" "$temporary/new-queue"
             cp -- "$config" "$temporary/old-config.json"
+            if [[ -n "$coordinator" ]]; then
+                jq -e --arg state "$state" '
+                  .repositories[] | select(.state==$state) |
+                  with_entries(select(.key|IN("nightly","nightly_version","rustup_home","skills_revision","smoke","smoke_provider")))
+                ' "$coordinator" >"$temporary/old-coordinator-metadata.json"
+            fi
             printf '%s\n' "$plan" >"$temporary/spec.json"
             old_version=$nightly_version; old_revision=$skills_revision
             nightly=$(jq -er .nightly <<<"$plan")
@@ -193,15 +262,9 @@ migrate_campaign() {
         if [[ ! -e "$journal/inventory" ]]; then mv -- "$state/inventory" "$journal/inventory"; fi
         mkdir -p "$state/inventory"
     fi
-    if [[ -n "$coordinator" ]]; then
-        # Merge only this campaign's metadata into the live registry under
-        # the same exclusive lock used to synchronize publication decisions.
-        jq --arg state "$state" --slurpfile new "$journal/new-config.json" '
-          .repositories |= with_entries(if .value.state==$state then
-            .value += ($new[0]|{nightly,nightly_version,rustup_home,skills_revision,smoke,smoke_provider}) else . end)
-        ' "$coordinator" >"$coordinator.migration-tmp"
-        mv -- "$coordinator.migration-tmp" "$coordinator"
-    fi
+    # Merge only this campaign's metadata into the live registry under
+    # the same exclusive lock used to synchronize publication decisions.
+    migration_coordinator "$journal/new-config.json" apply
     migration_write "$journal/new-config.json" "$config"
     touch "$journal/committed"
     rm -f -- "$state/migration-active" "$state/migrating"
