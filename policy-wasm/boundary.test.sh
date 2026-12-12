@@ -23,14 +23,14 @@ printf '[package]\nname="nested-git-root"\nversion="0.1.0"\nedition="2024"\n' > 
 printf 'pub fn valid() {}\n' > "$repo/nested/package/src/lib.rs"
 [[ $(check "$repo/nested/package") == *'(1 Rust files, 0 generated lint boundaries, 0 suppression attributes)'* ]]
 corpus="$provider/tests/golden/source-tokens.json"
-jq -e '.schema==1 and (.cases|length)==213' "$corpus" >/dev/null
+jq -b -e '.schema==1 and (.cases|length)==213' "$corpus" >/dev/null
 mkdir "$scratch/tokens"
 for ((i=0;i<213;i++)); do
     printf -v name '%03d.rs' "$i"
-    jq -j --argjson i "$i" '.cases[$i].source' "$corpus" > "$scratch/tokens/$name"
+    jq -b -j --argjson i "$i" '.cases[$i].source' "$corpus" > "$scratch/tokens/$name"
 done
-jq -n '[range(213)|tostring|("000"+.)[-3:]|"/workspace/"+.+".rs"]' > "$scratch/paths.json"
-jq -c --slurpfile paths "$scratch/paths.json" '[.cases|to_entries[]|[$paths[0][.key],.value.attributes]]' "$corpus" > "$scratch/expected.json"
-bash "$provider/run.sh" "$provider/module.json" "$scratch/tokens" scan < "$scratch/paths.json" | jq -c . > "$scratch/actual.json"
+jq -b -n '[range(213)|tostring|("000"+.)[-3:]|"/workspace/"+.+".rs"]' > "$scratch/paths.json"
+jq -b -c --slurpfile paths "$scratch/paths.json" '[.cases|to_entries[]|[$paths[0][.key],.value.attributes]]' "$corpus" > "$scratch/expected.json"
+bash "$provider/run.sh" "$provider/module.json" "$scratch/tokens" scan < "$scratch/paths.json" | jq -b -c . > "$scratch/actual.json"
 diff -u "$scratch/expected.json" "$scratch/actual.json"
 printf 'Gitlink isolation, nested Git root and 213 exact WASI token fixtures passed.\n'

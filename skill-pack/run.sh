@@ -8,7 +8,11 @@ root=$(cd -- "$2" && pwd -P)
 # Resolve existing ancestors before creating anything; reject output aliases
 # under the input corpus as well as direct descendants.
 output=$3
-[[ $output == /* || $output =~ ^[A-Za-z]:/ ]] || output=$PWD/$output
+windows=false
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) windows=true; output=$(cygpath -u "$output") ;;
+esac
+[[ $output == /* ]] || output=$PWD/$output
 ancestor=$output
 suffix=
 while [[ ! -e $ancestor && ! -L $ancestor ]]; do
@@ -18,7 +22,12 @@ done
 output=$(cd -- "$ancestor" && pwd -P)$suffix
 # Require unambiguous output suffix after canonicalizing existing ancestors.
 case "$suffix/" in */../*|*/./*) echo 'ambiguous output path' >&2; exit 2;; esac
-case "$output/" in "$root/rules/"*) echo 'output directory must not sit within package inputs' >&2; exit 2;; esac
+comparison_output=$output comparison_rules=$root/rules
+if $windows; then
+    comparison_output=${comparison_output,,}
+    comparison_rules=${comparison_rules,,}
+fi
+case "$comparison_output/" in "$comparison_rules/"*) echo 'output directory must not sit within package inputs' >&2; exit 2;; esac
 for file in SKILL.md LICENSE; do
     [[ -f "$root/$file" && ! -L "$root/$file" ]] || { echo "unexpected package path type: $file" >&2; exit 2; }
 done
@@ -31,7 +40,7 @@ output=$(cd -- "$output" && pwd -P)
 stage=$(mktemp -d "$output/.skill-pack.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 (cd "$root"; { printf '%s\0' SKILL.md LICENSE; find rules -type f -print0; }) |
-    jq -Rs 'split("\u0000")[:-1]' |
+    jq -b -Rs 'split("\u0000")[:-1]' |
     bash "$here/../scripts/run-wasi.sh" "$module" "$root" /workspace "$stage" /out --
 shopt -s nullglob dotglob
 files=("$stage"/*)

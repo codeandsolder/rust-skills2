@@ -6,6 +6,7 @@ revision=340cae526de957da45896ceb09e7478efe50720a
 digest=f9b3ceec235ec1868f04257436d3d26d498c841d0fe2ac74ac1c17be8330fda8
 directory="${RUNNER_TEMP:-$HOME/tools}/shared-ci-runtime"
 mkdir -p "$directory"
+directory=$(cd -- "$directory" && pwd -P)
 installer="$directory/wasmer-$digest.sh"
 hash() {
     if command -v sha256sum >/dev/null; then sha256sum --binary < "$1" | cut -d ' ' -f1

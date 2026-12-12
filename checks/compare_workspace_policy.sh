@@ -5,49 +5,49 @@ set -euo pipefail
 toolchain=$1 host=$(realpath "$2"); shift 2
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 golden="$root/policy-wasm/tests/golden/workspace-policy.json"
-jq -e '.schema==1 and .historical==12 and (.cases|length)==21 and ([.cases[]|select(.status==0)]|length)==15' "$golden" >/dev/null
-scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/workspace-policy.XXXXXXXX")
+jq -b -e '.schema==1 and .historical==12 and (.cases|length)==21 and ([.cases[]|select(.status==0)]|length)==15' "$golden" >/dev/null
+scratch=$(mktemp -d "$(cd -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" && pwd -P)/workspace-policy.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 for fixture in strict-ci-pass strict-ci-workspace-overrides strict-ci-workspace-default-panics; do
     (cd "$root/checks/fixtures/$fixture"; cargo "+$toolchain" metadata --no-deps --format-version 1) > "$scratch/$fixture.metadata"
-    actual=$(jq -c '.workspace_members as $members | [.packages[]|select(.id as $id|$members|index($id))|.name+"@"+.version]|sort' "$scratch/$fixture.metadata")
+    actual=$(jq -b -c '.workspace_members as $members | [.packages[]|select(.id as $id|$members|index($id))|.name+"@"+.version]|sort' "$scratch/$fixture.metadata")
     case "$fixture" in
         strict-ci-pass) expected='["strict-ci-pass@0.0.0"]' ;;
         *) expected='["legacy-member@0.1.0","strict-member@0.1.0"]' ;;
     esac
     [[ $actual == "$expected" ]]
 done
-jq -e '[.cases[].fixture]|unique==["strict-ci-pass","strict-ci-workspace-default-panics","strict-ci-workspace-overrides"]' "$golden" >/dev/null
+jq -b -e '[.cases[].fixture]|unique==["strict-ci-pass","strict-ci-workspace-default-panics","strict-ci-workspace-overrides"]' "$golden" >/dev/null
 while IFS= read -r item; do
-    fixture=$(jq -er .fixture <<< "$item")
+    fixture=$(jq -b -er .fixture <<< "$item")
     selectors=()
-    while IFS= read -r selector; do selectors+=("$selector"); done < <(jq -r '.selectors[]' <<< "$item")
-    if [[ $(jq -er .status <<< "$item") == 0 ]]; then
-        key=$(jq -c '[.fixture,.selectors]' <<< "$item" | git hash-object --stdin)
+    while IFS= read -r selector; do selectors+=("$selector"); done < <(jq -b -r '.selectors[]' <<< "$item")
+    if [[ $(jq -b -er .status <<< "$item") == 0 ]]; then
+        key=$(jq -b -c '[.fixture,.selectors]' <<< "$item" | git hash-object --stdin)
         if [[ ! -f "$scratch/$key" ]]; then
             (cd "$root/checks/fixtures/$fixture"; cargo "+$toolchain" check ${selectors[@]+"${selectors[@]}"} --all-targets --unit-graph -Z unstable-options) > "$scratch/$key"
         fi
-        actual=$(jq -c --slurpfile metadata "$scratch/$fixture.metadata" '
+        actual=$(jq -b -c --slurpfile metadata "$scratch/$fixture.metadata" '
             ($metadata[0].packages|map({key:.id,value:(.name+"@"+.version)})|from_entries) as $names
             | [.roots[] as $i|.units[$i].pkg_id|$names[.]|select(.!=null)]|unique' "$scratch/$key")
-        expected=$(jq -c '[.rows[]|split("\t")[1]]|sort' <<< "$item")
+        expected=$(jq -b -c '[.rows[]|split("\t")[1]]|sort' <<< "$item")
         [[ $actual == "$expected" ]] || { echo "Cargo graph mismatch: $item" >&2; exit 1; }
     fi
-done < <(jq -c '.cases[]' "$golden")
+done < <(jq -b -c '.cases[]' "$golden")
 for module in "$@"; do
     module=$(realpath "$module")
     while IFS= read -r item; do
-        fixture=$(jq -er .fixture <<< "$item")
-        default=$(jq -r .default <<< "$item")
+        fixture=$(jq -b -er .fixture <<< "$item")
+        default=$(jq -b -r .default <<< "$item")
         selectors=()
-        while IFS= read -r selector; do selectors+=("$selector"); done < <(jq -r '.selectors[]' <<< "$item")
+        while IFS= read -r selector; do selectors+=("$selector"); done < <(jq -b -r '.selectors[]' <<< "$item")
         status=0
         (cd "$root/checks/fixtures/$fixture"; bash "$root/policy-wasm/host.sh" --host "$host" --module "$module" check "$toolchain" "$default" ${selectors[@]+"${selectors[@]}"}) > "$scratch/stdout" 2> "$scratch/stderr" || status=$?
-        expected_status=$(jq -er .status <<< "$item")
+        expected_status=$(jq -b -er .status <<< "$item")
         if [[ $status != "$expected_status" ]]; then cat "$scratch/stderr" >&2; echo "Wrong status $status: $item" >&2; exit 1; fi
-        jq -r '.rows[]+"\tstandard"' <<< "$item" > "$scratch/expected"
+        jq -b -r '.rows[]+"\tstandard"' <<< "$item" > "$scratch/expected"
         diff -u "$scratch/expected" "$scratch/stdout"
         if (( status != 0 )); then [[ $(<"$scratch/stderr") == *rust-skills2:* ]]; fi
-    done < <(jq -c '.cases[]' "$golden")
+    done < <(jq -b -c '.cases[]' "$golden")
     printf '%s: 21 frozen workspace policy acceptances and real Cargo unit-graph parity passed\n' "$module"
 done

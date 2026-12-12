@@ -14,27 +14,27 @@ host="$target/debug/source-policy-host"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) host+=.exe;; esac
 golden="$provider/tests/golden/source-policy.json"
 pinned=$(sed -nE 's/^channel = "(nightly-[0-9-]+)"$/\1/p' "$root/rust-toolchain.toml")
-jq -e --arg pin "$pinned" '.schema==1 and .toolchain==$pin' "$golden" >/dev/null
-scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-acceptance.XXXXXXXX")
+jq -b -e --arg pin "$pinned" '.schema==1 and .toolchain==$pin' "$golden" >/dev/null
+scratch=$(mktemp -d "$(cd -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" && pwd -P)/source-acceptance.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 for fixture in "$root"/checks/fixtures/strict-ci-*; do
     [[ -f "$fixture/Cargo.toml" ]] && printf '%s\n' "${fixture##*/}"
 done | LC_ALL=C sort > "$scratch/actual-names"
-jq -r '.cases|keys[]' "$golden" | LC_ALL=C sort | diff -u - "$scratch/actual-names"
+jq -b -r '.cases|keys[]' "$golden" | LC_ALL=C sort | diff -u - "$scratch/actual-names"
 native=$root
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) native=$(cygpath -am "$root");; esac
 while IFS= read -r item; do
-    name=$(jq -er .key <<< "$item")
+    name=$(jq -b -er .key <<< "$item")
     status=0
     (cd "$root/checks/fixtures/$name"; bash "$provider/host.sh" --host "$host" check "$toolchain") > "$scratch/stdout" 2> "$scratch/stderr" || status=$?
-    counts=$(jq -Rs '[capture("\\((?<files>[0-9]+) Rust files, (?<boundaries>[0-9]+) generated lint boundaries, (?<attributes>[0-9]+) suppression attributes\\)")|[.files,.boundaries,.attributes]|map(tonumber)]|first // null' "$scratch/stdout")
-    violations=$(jq -Rs --arg root "$native" '[split("\n")[]|select(startswith("  - "))|.[4:]|gsub("\\\\";"/")|ltrimstr("//?/")|if startswith($root+"/") then "<repo>"+.[($root|length):] else . end]' "$scratch/stderr")
-    if ! jq -e --argjson status "$status" --argjson counts "$counts" --argjson violations "$violations" '.value|.status==$status and .counts==$counts and .violations==$violations' <<< "$item" >/dev/null; then
+    counts=$(jq -b -Rs '[capture("\\((?<files>[0-9]+) Rust files, (?<boundaries>[0-9]+) generated lint boundaries, (?<attributes>[0-9]+) suppression attributes\\)")|[.files,.boundaries,.attributes]|map(tonumber)]|first // null' "$scratch/stdout")
+    violations=$(jq -b -Rs --arg root "$native" '[split("\n")[]|select(startswith("  - "))|.[4:]|gsub("\\\\";"/")|ltrimstr("//?/")|if startswith($root+"/") then "<repo>"+.[($root|length):] else . end]' "$scratch/stderr")
+    if ! jq -b -e --argjson status "$status" --argjson counts "$counts" --argjson violations "$violations" '.value|.status==$status and .counts==$counts and .violations==$violations' <<< "$item" >/dev/null; then
         printf 'Frozen policy disagreement: %s\n%s\n' "$name" "$item" >&2
         cat "$scratch/stdout" "$scratch/stderr" >&2
         printf 'status=%s counts=%s violations=%s\n' "$status" "$counts" "$violations" >&2
         exit 1
     fi
-done < <(jq -c '.cases|to_entries[]' "$golden")
+done < <(jq -b -c '.cases|to_entries[]' "$golden")
 echo '28 independent frozen source-policy acceptance cases passed.'
 bash "$provider/boundary.test.sh" "$host" "$toolchain"

@@ -3,7 +3,7 @@ set -euo pipefail
 [[ $# == 1 ]] || exit 2
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 module=$(realpath "$1")
-scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/skill-pack-test.XXXXXXXX")
+scratch=$(mktemp -d "$(cd -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" && pwd -P)/skill-pack-test.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/checkout"
 output="$scratch/output"
@@ -17,6 +17,16 @@ pack() { bash "$here/run.sh" "$module" "$root" "$1"; }
 reject() { if pack "$1"; then echo 'invalid input was accepted' >&2; exit 1; fi; }
 reject "$root/rules/new-output"
 [[ ! -e "$root/rules/new-output" ]]
+# Exercise the exact native path spelling handed to Git Bash by hosted runners.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        reject "$(cygpath -aw "$root/rules/new-output")"
+        [[ ! -e "$root/rules/new-output" ]]
+        native_output="$scratch/native path"
+        pack "$(cygpath -aw "$native_output")"
+        [[ -f "$native_output/test-skill.zip" ]]
+        ;;
+esac
 pack "$output"
 [[ $(wc -c < "$output/test-skill.zip") -lt 1024 ]]
 cmp "$output/test-skill.zip" "$output/test-skill.skill"

@@ -7,8 +7,8 @@ module=$(realpath "$1")
 case "$module" in
     *.wasm) raw=$module ;;
     */module.json)
-        expected=$(jq -er 'select(.format==2) | .wasm_sha256 | select(test("^[0-9a-f]{64}$"))' "$module")
-        scratch=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/source-policy.XXXXXXXX")
+        expected=$(jq -b -er 'select(.format==2) | .wasm_sha256 | select(test("^[0-9a-f]{64}$"))' "$module")
+        scratch=$(mktemp -d "$(cd -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}" && pwd -P)/source-policy.XXXXXXXX")
         trap 'rm -rf -- "$scratch"' EXIT
         raw="$scratch/source-policy.wasm"
         gzip -dc -- "$(dirname "$module")/module.wasm.gz" > "$raw"

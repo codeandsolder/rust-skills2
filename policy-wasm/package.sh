@@ -22,13 +22,13 @@ fi
 digest=$(hash "$raw")
 if [[ $operation == pack ]]; then
     gzip -n -9 -c "$raw" > "$archive"
-    jq -n --arg compiler "$compiler" --arg source "$source" --arg key "$key" --arg digest "$digest" --argjson format "$format" \
+    jq -b -n --arg compiler "$compiler" --arg source "$source" --arg key "$key" --arg digest "$digest" --argjson format "$format" \
         '{format:$format,compiler:$compiler,source_sha256:$source,($key):$digest}' > "$manifest"
 else
-    expected=$(jq -er --arg key "$key" --argjson format "$format" 'select(.format==$format)|.[$key]|select(test("^[0-9a-f]{64}$"))' "$manifest")
-    [[ $(jq -er .source_sha256 "$manifest") == "$source" ]]
+    expected=$(jq -b -er --arg key "$key" --argjson format "$format" 'select(.format==$format)|.[$key]|select(test("^[0-9a-f]{64}$"))' "$manifest")
+    [[ $(jq -b -er .source_sha256 "$manifest") == "$source" ]]
     [[ $(gzip -dc "$archive" | sha256sum --binary | cut -d ' ' -f1) == "$expected" ]]
-    if [[ $(jq -er .compiler "$manifest") == "$compiler" ]]; then
+    if [[ $(jq -b -er .compiler "$manifest") == "$compiler" ]]; then
         [[ $digest == "$expected" ]] || { echo 'Bundled binary differs from same compiler and sources' >&2; exit 1; }
     fi
     printf '%s source and artifact identity verified.\n' "$kind"
