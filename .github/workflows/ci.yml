@@ -50,7 +50,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ needs.compiler.outputs.channel }}
-          targets: x86_64-unknown-linux-gnu,wasm32-wasip1
+          targets: x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl,wasm32-wasip1
           components: clippy,rustfmt
       - name: Setup mandatory sccache
         id: cache
@@ -60,7 +60,7 @@ jobs:
           rustflags: ""
       - name: Verify mandatory dependency scan wiring
         run: |
-          node --test checks/dependency-quality-workflow.test.mjs checks/release-licenses.test.mjs
+          bash checks/ci-wiring.test.sh
           bash checks/materialize-clippy-policy.test.sh
       # The exact same command contributors run locally.
       - name: Run checks
@@ -72,8 +72,9 @@ jobs:
       - name: Build portable source policy
         shell: bash
         run: |
-          cargo test --locked --manifest-path policy-wasm/Cargo.toml --lib --bins --target-dir "$RUNNER_TEMP/source-policy"
-          cargo build --locked --release --target wasm32-wasip1 --manifest-path policy-wasm/Cargo.toml --target-dir "$RUNNER_TEMP/source-policy"
+          cargo test --locked --manifest-path policy-wasm/Cargo.toml --features host --lib --bins --target-dir "$RUNNER_TEMP/source-policy"
+          bash policy-wasm/build.sh "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy"
+          bash policy-wasm/build-host.sh "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy"
       - name: Upload portable policy for cross-platform validation
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -83,16 +84,15 @@ jobs:
       - name: Validate rebuilt and bundled policy
         shell: bash
         run: |
-          cargo test --locked --manifest-path policy-wasm/Cargo.toml --test source_policy_golden --target-dir "$RUNNER_TEMP/source-policy"
-          node --test policy-wasm/gitlink.test.mjs
-          node --test policy-wasm/token-golden.test.mjs
-          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm"
-          node policy-wasm/package.mjs verify "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm" "${{ needs.compiler.outputs.channel }}"
-          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" policy-wasm/module.json
+          bash policy-wasm/acceptance.test.sh "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy"
+          bash checks/compare_workspace_policy.sh "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy/debug/source-policy-host" "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm" policy-wasm/module.json
+          bash policy-wasm/package.sh verify guest "$RUNNER_TEMP/source-policy/wasm32-wasip1/release/source-policy.wasm" "${{ needs.compiler.outputs.channel }}"
+          bash policy-wasm/package.sh verify host "$RUNNER_TEMP/source-policy/x86_64-unknown-linux-musl/release/source-policy-host" "${{ needs.compiler.outputs.channel }}"
       - name: Strict lint portable policy
         shell: bash
         env:
           RUST_SKILLS2_WORKING_DIRECTORY: policy-wasm
+          RUST_SKILLS2_CARGO_ARGS: "--locked --workspace --all-targets --features host"
           CARGO_TARGET_DIR: ${{ runner.temp }}/source-policy
         run: |
           bash scripts/strict_clippy.sh --toolchain "${{ needs.compiler.outputs.channel }}"
@@ -146,13 +146,13 @@ jobs:
       - name: Validate frozen Rust policy acceptance fixtures and Gitlink isolation
         shell: bash
         run: |
-          cargo test --locked --manifest-path policy-wasm/Cargo.toml --test source_policy_golden --target-dir "$RUNNER_TEMP/source-policy-golden"
-          node --test policy-wasm/gitlink.test.mjs
-          node --test policy-wasm/token-golden.test.mjs
+          bash policy-wasm/acceptance.test.sh "${{ needs.compiler.outputs.channel }}" "$RUNNER_TEMP/source-policy-golden"
       - name: Validate the exact bundled artifact
         shell: bash
         run: |
-          node checks/compare_workspace_policy.mjs "${{ needs.compiler.outputs.channel }}" policy-wasm/module.json
+          host="$RUNNER_TEMP/source-policy-golden/debug/source-policy-host"
+          if [[ "$RUNNER_OS" == Windows ]]; then host+=.exe; fi
+          bash checks/compare_workspace_policy.sh "${{ needs.compiler.outputs.channel }}" "$host" policy-wasm/module.json
 
       - name: Finalize mandatory sccache
         if: always()
@@ -188,7 +188,7 @@ jobs:
           test -f "$gate/.github/actions/rust-strict/clippy.toml"
           test ! -e "$gate/policy-wasm/src"
           cd checks/fixtures/strict-ci-generated-boundary
-          node "$gate/policy-wasm/check.mjs" "$gate/policy-wasm/module.json" "${{ needs.compiler.outputs.channel }}" false --all-targets
+          bash "$gate/policy-wasm/host.sh" check "${{ needs.compiler.outputs.channel }}" false --all-targets
 
       - name: Python gate skips setup for a Rust-only checkout
         id: no-python

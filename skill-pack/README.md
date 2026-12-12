@@ -5,15 +5,15 @@ The release workflow compiles the pinned nightly Rust packer to
 checksum bytes with the same module on Windows and macOS. ZIP creation and
 verification use zip-rs with the pure Rust zlib-rs DEFLATE backend. SHA-256 is
 computed in the guest and independently verified by the host before
-publication. No Python or host compression tools are required.
+publication. The verified shared Wasmer runtime executes the guest on each platform. No Node, Python or host compression tools are required.
 
 To build locally, use the repository's selected nightly and managed sccache
 configuration; keep the target directory outside the source tree:
 
 ```sh
 cargo build --locked --release --target wasm32-wasip1 --manifest-path skill-pack/Cargo.toml --target-dir /path/to/build
-node skill-pack/run.mjs /path/to/build/wasm32-wasip1/release/skill-pack.wasm . dist
-node skill-pack/test.mjs /path/to/build/wasm32-wasip1/release/skill-pack.wasm
+bash skill-pack/run.sh /path/to/build/wasm32-wasip1/release/skill-pack.wasm . dist
+bash skill-pack/test.sh /path/to/build/wasm32-wasip1/release/skill-pack.wasm
 ```
 
 The host enumerates only SKILL.md, LICENSE and rules (including nested files),

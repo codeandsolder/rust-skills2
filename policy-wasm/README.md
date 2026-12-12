@@ -1,61 +1,50 @@
 # Source lint policy (Rust/WASI)
 
-The policy checker is a portable `wasm32-wasip1` command. The thin Node host
-captures Cargo metadata, the exact nightly's Clippy group table and effective
-compiler flags, and canonical repository-owned paths. The guest reads the
-checkout through its `/workspace` preopen and makes policy decisions in Rust.
-The host handles native processes and platform-specific paths, not lint
-decisions. The guest requires no ambient environment, network or subprocesses.
+The checker is a portable Rust `wasm32-wasip1` command. Its native Rust host
+captures Cargo metadata, the exact nightly's Clippy group table, effective
+compiler flags and canonical repository-owned paths. The guest sees only its
+`/workspace` preopen and makes lint, package-selection and release-license
+decisions. Native processes, paths and transport remain on the host.
 
-Both shared source lint gates run the same digest-verified bundled module,
-using Node's built-in WASI runtime. There is no per-consumer compilation,
-dependency installation or separate artifact download. The single
-`module.wasm.gz` file is the intentional deploy artifact, not a build cache.
+Production strict Linux x86_64 gates use the checked-in digest-verified native
+host and guest. Wasmer is installed from the exact immutable shared CI provider
+installer, itself verified by SHA-256; no second runtime version table exists.
+MacOS and Windows acceptance builds the native host for that platform and
+exercises the same bundled guest.
 
 ## Local invocation
 
-From any consuming Rust workspace, with the selected nightly and Clippy installed:
+From a consuming Rust workspace with the selected nightly and Clippy installed:
 
 ```sh
-node /path/to/rust-skills2/policy-wasm/check.mjs /path/to/rust-skills2/policy-wasm/module.json nightly-2026-11-19
+bash /path/to/rust-skills2/policy-wasm/host.sh check nightly-2026-11-19
+bash /path/to/rust-skills2/policy-wasm/host.sh licenses nightly-2026-11-19 --locked --workspace
 ```
 
-## Updating the module
+## Updating and verifying the bundle
 
-Use the repository's dated nightly and mandatory sccache configuration.
-Build outside the checkout, then pack the canonical module:
+Use the repository's dated nightly and mandatory sccache configuration, with
+build output outside the checkout:
 
 ```sh
-rustup target add --toolchain nightly-2026-11-19 wasm32-wasip1
-cargo test --manifest-path policy-wasm/Cargo.toml --locked --target-dir /path/to/build
-cargo build --manifest-path policy-wasm/Cargo.toml --locked --release --target wasm32-wasip1 --target-dir /path/to/build
-node policy-wasm/package.mjs pack /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
+rustup target add --toolchain nightly-2026-11-19 wasm32-wasip1 x86_64-unknown-linux-musl
+bash policy-wasm/build.sh nightly-2026-11-19 /path/to/build
+bash policy-wasm/build-host.sh nightly-2026-11-19 /path/to/build
+bash policy-wasm/package.sh pack guest /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
+bash policy-wasm/package.sh pack host /path/to/build/x86_64-unknown-linux-musl/release/source-policy-host nightly-2026-11-19
+bash policy-wasm/acceptance.test.sh nightly-2026-11-19 /path/to/build
+bash checks/compare_workspace_policy.sh nightly-2026-11-19 /path/to/build/debug/source-policy-host /path/to/build/wasm32-wasip1/release/source-policy.wasm policy-wasm/module.json
 ```
 
-Prefer the exact approved provider CI build artifact if local and hosted
-build paths produce different bytes. Commit the compressed module and JSON
-manifest together with guest-source changes. The manifest fingerprints the
-guest source tree and uncompressed module; the runtime verifies the latter.
-Provider CI verifies the source fingerprint and byte-identical rebuild when
-the build compiler matches. A nightly promotion alone does not require
-repackaging an unchanged portable module. Both the rebuilt and bundled
-modules must pass the same policy regressions.
-
-```sh
-node policy-wasm/package.mjs verify /path/to/build/wasm32-wasip1/release/source-policy.wasm nightly-2026-11-19
-node --test policy-wasm/token-golden.test.mjs
-cargo test --locked --manifest-path policy-wasm/Cargo.toml --test source_policy_golden
-```
-
-Frozen independent source-token expectations are checked by Rust unit tests
-against the native implementation and by a Node test that runs the bundled
-WASI scanner over all 213 cases; no Python or Zipp reference runtime is needed.
-Workspace policy is checked against 21 frozen decisions from real Cargo fixtures,
-including independent Cargo unit-graph evidence for `--workspace`/`-p` precedence.
-Native-source policy acceptance fixtures use ordinary Rust integration tests
-against the bundled policy-WASI artifact; all fixture statuses and diagnostics
-are explicit, reviewed expectations.
-The original independent Python oracle was retired after freezing its decisions across every source-policy fixture. `tests/golden/source-policy.json` contains reviewed expected exit statuses, counts and diagnostics. The Rust integration test calls the real bundled policy-WASI module and rejects missing/new fixture cases. It deliberately retains the extra forbidden `#[allow]` diagnostics the old oracle omitted for invalid generated boundaries.
+The source and artifact digests bind the guest and host separately; CI verifies
+both against fresh builds, requiring exact byte identity when compiler and source
+match. Both the rebuilt and bundled guests must pass the same workspace-policy
+regressions. The acceptance suite runs all 28 independently frozen source
+fixtures with the actual Wasmer guest, preserving exit statuses, counts and
+ordered diagnostics; it also exercises the 213 token fixtures, Gitlink
+isolation and nested Git roots. Workspace selection uses 21 reviewed frozen
+decisions and independent Cargo unit-graph evidence. See [the acceptance
+corpus](tests/golden/README.md).
 
 ## Visibility policy
 

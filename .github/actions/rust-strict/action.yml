@@ -48,7 +48,6 @@ runs:
         cargo "+$STRICT_TOOLCHAIN" --version
         cargo "+$STRICT_TOOLCHAIN" clippy --version
         rustfmt "+$STRICT_TOOLCHAIN" --version
-        node --version
 
     - name: Run rust-skills2 strict policy
       shell: bash

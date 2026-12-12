@@ -7,6 +7,8 @@ on:
       - LICENSE
       - "rules/**"
       - "skill-pack/**"
+      - "scripts/run-wasi.sh"
+      - "scripts/wasmer-runtime.sh"
       - rust-toolchain.toml
       - .gitattributes
       - ".github/actions/rust-strict/**"
@@ -53,8 +55,8 @@ jobs:
         run: |
           cargo test --locked --manifest-path skill-pack/Cargo.toml --target-dir "$RUNNER_TEMP/skill-pack-target"
           cargo build --locked --release --target wasm32-wasip1 --manifest-path skill-pack/Cargo.toml --target-dir "$RUNNER_TEMP/skill-pack-target"
-          node skill-pack/test.mjs "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm"
-          node skill-pack/run.mjs "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm" . dist
+          bash skill-pack/test.sh "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm"
+          bash skill-pack/run.sh "$RUNNER_TEMP/skill-pack-target/wasm32-wasip1/release/skill-pack.wasm" . dist
       - name: Strict lint skill packer
         uses: ./.github/actions/rust-strict
         env:
@@ -113,8 +115,8 @@ jobs:
       - name: Compare exact package bytes with Linux
         shell: bash
         run: |
-          node skill-pack/test.mjs "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm"
-          node skill-pack/run.mjs "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm" . "$RUNNER_TEMP/skill-pack-check"
+          bash skill-pack/test.sh "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm"
+          bash skill-pack/run.sh "$RUNNER_TEMP/skill-pack-wasm/skill-pack.wasm" . "$RUNNER_TEMP/skill-pack-check"
           for name in rust-skills.zip rust-skills.skill SHA256SUMS; do
             cmp "$RUNNER_TEMP/skill-pack-reference/$name" "$RUNNER_TEMP/skill-pack-check/$name"
           done

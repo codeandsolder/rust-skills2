@@ -14,3 +14,11 @@ shlex = "2"
 
 [profile.release]
 lto = "thin"
+
+[features]
+host = []
+
+[[bin]]
+name = "source-policy-host"
+path = "host/main.rs"
+required-features = ["host"]
