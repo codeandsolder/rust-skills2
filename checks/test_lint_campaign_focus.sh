@@ -6,6 +6,7 @@ tool="$SKILLS/scripts/lint_campaign.sh"
 tmp=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-campaign-focus.XXXXXX")
 cleanup() {
     local rc=$?
+    if [[ -n ${worker_pid:-} ]]; then touch "$tmp/release"; wait "$worker_pid" || true; fi
     if ((rc!=0)) && [[ -d "$tmp/state/logs" ]]; then
         find "$tmp/state/logs" -type f -name '*.log' -exec tail -n 30 {} +
     fi
@@ -27,9 +28,9 @@ for package in a b; do
 done
 printf '#[test] fn selected() { assert_eq!(a::value(), 42); }\n' >"$repo/a/tests/shared.rs"
 printf '#[test] fn must_not_run() { panic!("wrong package"); }\n' >"$repo/b/tests/shared.rs"
-for name in first second third; do printf 'initial\n' >"$repo/$name.md"; done
+for name in first second third fourth fifth; do printf 'initial\n' >"$repo/$name.md"; done
 (cd "$repo"; cargo +nightly generate-lockfile --offline; git add .; git commit -qm initial; git push -q origin main)
-printf '[{"id":"1","title":"First","paths":["first.md"],"depends":[]},{"id":"2","title":"Second","paths":["second.md"],"depends":[]},{"id":"3","title":"Third","paths":["third.md"],"depends":[]}]\n' >"$tmp/issues.json"
+printf '[{"id":"1","title":"First","paths":["first.md"],"depends":[]},{"id":"2","title":"Second","paths":["second.md"],"depends":[]},{"id":"3","title":"Third","paths":["third.md"],"depends":[]},{"id":"4","title":"Fourth","paths":["fourth.md"],"depends":[]},{"id":"5","title":"Fifth","paths":["fifth.md"],"depends":[]}]\n' >"$tmp/issues.json"
 cat >"$tmp/shared.sh" <<'GATE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -74,3 +75,67 @@ run drain
 [[ $(jq -er .status "$state/queue/000000003.json") == published ]]
 [[ $(wc -l <"$tmp/smoke.log") == 2 ]]
 printf 'Focused Cargo selection integration passed.\n'
+# Exercise migration against the real unresolved queue, independent of Cargo's
+# incremental artifact-reuse behavior.
+claim_edit four 4 fourth
+lib='[{"manifest":"Cargo.toml","package":"a","subcommand":"check","targets":[{"kind":"lib"}]}]'
+run publish four --cargo "$lib"
+pending="$state/queue/000000004.json"
+failed="$state/queue/000000002.json"
+cp "$failed" "$tmp/failed-before.json"
+source=$(jq -er .source "$pending")
+jq '.focused="cargo +nightly check -p a --lib"' "$pending" >"$pending.tmp"
+mv "$pending.tmp" "$pending"
+jq -n --arg state "$state" '{repositories:{fixture:{state:$state}},external_gates:[]}' >"$tmp/registry.json"
+run coordinate "$tmp/registry.json"
+jq -n --arg nightly "$LINT_CAMPAIGN_NIGHTLY" --arg home "$RUSTUP_HOME" --arg smoke "$(jq -er .smoke "$state/config.json")" \
+    '{nightly:$nightly,rustup_home:$home,smoke:{kind:"custom",command:$smoke},focused:{}}' >"$tmp/spec.json"
+claim_edit five 5 fifth
+# shellcheck disable=SC2016 # arguments supplied to worker subprocess
+run worker-run five bash -c 'touch "$1"; while [[ ! -e "$2" ]]; do sleep 0.05; done' worker "$tmp/active" "$tmp/release" &
+worker_pid=$!
+for ((i=0;i<200;i++)); do [[ -e "$tmp/active" ]] && break; sleep 0.05; done
+[[ -e "$tmp/active" ]]
+touch "$state/migrating"
+if run migrate "$tmp/spec.json"; then echo "migration acquired active worker lease" >&2; exit 1; fi
+touch "$tmp/release"; wait "$worker_pid"; worker_pid=
+jq '.nightly_version="old fixture compiler"' "$state/config.json" >"$state/config.tmp"
+mv "$state/config.tmp" "$state/config.json"
+printf '[]\n' >"$state/inventory/old.json"
+cp "$state/config.json" "$tmp/old-config.json"
+cp "$pending" "$tmp/old-pending.json"
+if run migrate "$tmp/spec.json"; then echo "legacy focus accepted without replacement" >&2; exit 1; fi
+jq --argjson commands "$missing" '.focused["000000004"]={kind:"cargo",commands:$commands}' "$tmp/spec.json" >"$tmp/bad.json"
+if run migrate "$tmp/bad.json"; then echo "missing replacement target accepted" >&2; exit 1; fi
+cmp "$state/config.json" "$tmp/old-config.json"
+cmp "$pending" "$tmp/old-pending.json"
+[[ -f "$state/inventory/old.json" && ! -e "$state/migration-active" ]]
+jq --argjson commands "$lib" '.focused["000000004"]={kind:"cargo",commands:$commands}' "$tmp/spec.json" >"$tmp/good.json"
+run migrate "$tmp/good.json"
+journal=$(find "$state/migrations" -name committed -printf '%h\n')
+[[ -f "$journal/inventory/old.json" && ! -e "$state/inventory/old.json" ]]
+jq -e --arg source "$source" '.source==$source and .status=="pending" and .focused.kind=="cargo"' "$pending"
+diff <(jq -S . "$failed") <(jq -S . "$tmp/failed-before.json")
+jq -e --arg nightly "$LINT_CAMPAIGN_NIGHTLY" '.repositories.fixture.nightly==$nightly' "$tmp/registry.json"
+# Recover from a partial apply, retaining the already-applied queue records.
+cp "$journal/old-config.json" "$state/config.json"
+rm "$journal/committed"
+printf '%s\n' "${journal##*/}" >"$state/migration-active"
+touch "$state/migrating"
+run migrate "$tmp/good.json"
+[[ -f "$journal/committed" && ! -e "$state/migrating" ]]
+cmp "$pending" "$journal/new-queue/000000004.json"
+# A different, interrupted migration can be rolled back explicitly.
+jq '.smoke.command += "; true" | .focused["000000004"]={kind:"custom",command:"test -f fourth.md"}' "$tmp/good.json" >"$tmp/rollback.json"
+touch "$state/migrating"
+run migrate "$tmp/rollback.json"
+rollback=$(find "$state/migrations" -name committed -printf '%h\n' | rg -v -F "$journal")
+rm "$rollback/committed"
+printf '%s\n' "${rollback##*/}" >"$state/migration-active"
+touch "$state/migrating"
+run migrate --rollback
+[[ -f "$rollback/rolled-back" && -e "$state/migrating" && ! -e "$state/migration-active" ]]
+cmp "$state/config.json" "$rollback/old-config.json"
+cmp "$pending" "$rollback/old-queue/000000004.json"
+diff <(jq -S . "$failed") <(jq -S . "$tmp/failed-before.json")
+printf 'Campaign migration, recovery and rollback integration passed.\n'
