@@ -2,7 +2,7 @@
 
 Rust 1.100.0 was released on **2026-11-12**. This guide is for maintainers
 upgrading a codebase's ordinary development, CI, and production compiler from
-1.99.x to 1.100.0. The repository's `package.rust-version` (MSRV) is a separate
+1.99.x to the patched 1.100.1 release. The repository's `package.rust-version` (MSRV) is a separate
 compatibility contract; do not raise it merely because the local toolchain
 changed.
 
@@ -10,10 +10,29 @@ Primary sources: [1.100 announcement](https://blog.rust-lang.org/2026/11/12/Rust
 [complete Rust 1.100 release notes](https://doc.rust-lang.org/releases.html#version-11000-2026-11-12),
 [Cargo 1.100 changelog](https://doc.rust-lang.org/cargo/CHANGELOG.html#cargo-1100-2026-11-12).
 
+## Stable patch releases
+
+Use the latest patch of the stable series when testing stable compatibility.
+The [1.99.1 release notes](https://github.com/rust-lang/rust/releases/tag/1.99.1)
+record three fixes: the missing `wcslen` symbol on UEFI/embedded targets,
+incorrect x86-64 code generation for boolean FFI return values, and the
+macOS `rust-lld` runtime search path for libLLVM. These are compiler,
+library and packaging fixes, not new APIs. Test real foreign callers and
+the actual link target; upgrade before introducing a workaround for these
+specific regressions.
+
+The [1.100.1 release notes](https://github.com/rust-lang/rust/releases/tag/1.100.1)
+fix a regression in trait inference involving the unstable const Iterator
+implementation, which could incorrectly reject types implementing Iterator.
+Ordinary iterator guidance is unchanged; check the patched compiler before
+rewriting otherwise valid bounds or adding type annotations to work around
+this regression. Neither patch requires a language edition, MSRV or
+quarantined-nightly pin change.
+
 ## Recommended migration sequence
 
 1. Preserve the existing dependency graph and lockfile; record 1.99.x test results.
-2. Install `1.100.0` and run all-target check, tests, doc build, and the project's
+2. Install `1.100.1` and run all-target check, tests, doc build, and the project's
    ordinary Clippy policy with the **new compiler**, not just a newer Cargo binary.
 3. Investigate new inference, diagnostics, feature and ABI behavior **before**
    combining with dependency bumps.
@@ -25,15 +44,15 @@ Primary sources: [1.100 announcement](https://blog.rust-lang.org/2026/11/12/Rust
    cooldown policy, dependency versions, or public MSRV.
 
 ```bash
-rustup toolchain install 1.100.0 --profile minimal --component clippy,rustfmt
-cargo +1.100.0 check --locked --workspace --all-targets
-cargo +1.100.0 test --locked --workspace
-cargo +1.100.0 doc --locked --workspace --no-deps
-CARGO_BUILD_WARNINGS=deny cargo +1.100.0 clippy --locked --workspace --all-targets -- -D warnings
+rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+cargo +1.100.1 check --locked --workspace --all-targets
+cargo +1.100.1 test --locked --workspace
+cargo +1.100.1 doc --locked --workspace --no-deps
+CARGO_BUILD_WARNINGS=deny cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings
 # Also exercise the actual supported --all-features / --no-default-features matrix.
 ```
 
-A locally installed non-rustup Cargo executable can intercept `cargo +1.100.0`:
+A locally installed non-rustup Cargo executable can intercept `cargo +1.100.1`:
 confirm both `rustc -V` and `cargo -V` in the build environment, or execute
 the versioned toolchain executables by absolute path. Keep `RUSTC_WRAPPER`
 configured to sccache; do not bypass it for migration testing.
@@ -207,7 +226,7 @@ artifacts across incompatible Rust flags or versions.
 
 ## Signoff checklist
 
-- [ ] Rustc **and Cargo** report 1.100.0 in the verification environment.
+- [ ] Rustc **and Cargo** report 1.100.1 in the verification environment.
 - [ ] Check/test/doc/Clippy and project-specific fixtures pass with existing
       locked dependencies and mandatory sccache.
 - [ ] All supported feature, target, build-script and proc-macro variants run.
