@@ -47,7 +47,7 @@ reject run two hardware-acquire same 30 both Wave7 Wyse
 b=$(run two hardware-acquire same 30 independent Wyse)
 reject run two hardware-release same "$a"
 reject run one release same
-reject run one publish same 'true'
+reject run one publish same --custom 'true'
 # A real command holds the operation lock across its full execution.
 # shellcheck disable=SC2016
 run one hardware-run same "$a" bash -c 'touch "$1"; while [[ ! -e "$2" ]]; do sleep .05; done' _ "$tmp/started" "$tmp/done" &
@@ -164,7 +164,7 @@ reject run one hardware-hold same "$h" duplicate Wave7
 sed -i 's/^expiry=.*/expiry=2000-01-01T00:00:00Z/' "$h"
 run one hardware-status | jq -e 'length==1 and .[0].status=="held" and .[0].devices==["Wave7"] and .[0].expiry==null' >/dev/null
 reject run one hardware-unhold same "$h" 'expired receipt' Wave7
-reject run one publish same 'true'
+reject run one publish same --custom 'true'
 mkdir "$tmp/other-coordinator"
 cp "$registry" "$tmp/other-coordinator/registry.json"
 reject run one coordinate "$tmp/other-coordinator/registry.json"

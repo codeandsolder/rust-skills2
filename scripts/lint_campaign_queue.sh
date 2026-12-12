@@ -169,6 +169,8 @@ enqueue() {
     fi
     shared=$(git_repo merge-base "$tip" "$revision")
     scope_diff "$shared" "$revision"
+    (cd "$work"; focused_gate preflight "$focused") || die "focused selection preflight failed"
+    clean_at "$work"
     lock_claims
     staging=$(queue_records | jq -r --arg w "$worker" --arg r "$revision" \
         'map(select(.status=="staging" and .worker==$w and .source==$r))|.[0].job // empty')
@@ -176,6 +178,7 @@ enqueue() {
         job=$staging
         record="$state/queue/$job.json"
         queue_branch=$(jq -er .queue_branch "$record")
+        jq -e --argjson focus "$focused" '.focused==$focus' "$record" >/dev/null || die "staged submission has a different focused contract"
     else
         job=$(next_job)
         record="$state/queue/$job.json"
@@ -185,7 +188,7 @@ enqueue() {
         # explicitly selects another (or explicitly clears the selection).
         oracle=${NGSPICE_BIN-$(jq -r '.oracle // ""' "$claim")}
         jq --arg job "$job" --arg source "$revision" --arg branch "$queue_branch" \
-            --arg focused "$focused" --arg oracle "$oracle" \
+            --argjson focused "$focused" --arg oracle "$oracle" \
             '. + {job:$job,source:$source,queue_branch:$branch,focused:$focused,oracle:$oracle,status:"staging",
               cleanup_refs:((.cleanup_refs // []) + [.branch,$branch] | unique),detail:""}' \
             "$claim" >"$record.tmp"
@@ -281,14 +284,21 @@ validate_job() {
         revision=$tip
     else
         validator_checkout "$tip"
-        if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
-            inventory "$work" "$tip" "$state/build/validator"
-        fi
         merge_submission "$record" "$tip"
         revision=$(git_work rev-parse HEAD)
+        (cd "$work"; focused_gate preflight "$(jq -ec .focused "$record")") || die "merged candidate focused selection preflight failed"
+        clean_at "$work"
         # Direct-main campaigns use their configured shared CI gate in
         # validate(), not a separate historical Clippy inventory.
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
+            # A stale selector must fail before even compiling the baseline.
+            # Reuse the same validator worktree/build directory for both
+            # inventories, restoring the exact already-merged candidate.
+            if [[ ! -f "$state/inventory/$tip.json" ]]; then
+                validator_checkout "$tip"
+                inventory "$work" "$tip" "$state/build/validator"
+                validator_checkout "$revision"
+            fi
             inventory "$work" "$revision" "$state/build/validator"
             compare_inventory "$tip" "$revision"
         fi
