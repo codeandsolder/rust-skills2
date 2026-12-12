@@ -10,15 +10,15 @@ focus_schema() {
       def command:
         type=="object" and only(["manifest","package","workspace","subcommand","targets","flags","args"]) and
         (.manifest|name) and (.subcommand|IN("test","check","build","run","bench","clippy")) and
-        ((.package // "")=="" or (.package|name)) and
-        ((.workspace // false)|type=="boolean") and
-        (if .workspace==true then (.package==null and ((.targets // [])|length)==0) else true end) and
+        (if has("package") then (.package|name) else true end) and
+        (if has("workspace") then (.workspace|type=="boolean") else true end) and
+        (if .workspace==true then .package==null else true end) and
         ((.targets // []) | type=="array" and all(.[];
             type=="object" and only(["kind","name"]) and
             (if .kind|IN("lib","bins","tests","examples","benches","all-targets") then .name==null
              else (.kind|IN("bin","test","example","bench")) and (.name|name) end)
         ) and length==(unique|length)) and
-        (if ((.targets // [])|length)>0 then (.package|name) else true end) and
+        (if any(.targets[]?; has("name")) then (.package|name) else true end) and
         ((.flags // {}) | type=="object" and only(["release","all_features","no_default_features","features","target","profile","offline","no_run","doc"]) and
           all(to_entries[]; if .key|IN("features") then (.value|names)
           elif .key|IN("target","profile") then (.value|name)
@@ -42,7 +42,7 @@ focus_require() {
     fi
 }
 focus_cargo() (
-    local mode=$1 command=$2 manifest root metadata package kind name value
+    local mode=$1 command=$2 manifest root metadata package kind name value workspace
     local -a argv selectors features args
     root=$(pwd -P)
     manifest=$(jq -er .manifest <<<"$command")
@@ -52,7 +52,8 @@ focus_cargo() (
     package=$(jq -r '.package // ""' <<<"$command")
     argv=(cargo "+$nightly" "$(jq -er .subcommand <<<"$command")" --locked --manifest-path "$manifest")
     if [[ -n "$package" ]]; then argv+=(--package "$package"); fi
-    if [[ $(jq -r '.workspace // false' <<<"$command") == true ]]; then argv+=(--workspace); fi
+    workspace=$(jq -r '.workspace // false' <<<"$command")
+    if [[ "$workspace" == true ]]; then argv+=(--workspace); fi
     mapfile -t selectors < <(jq -c '.targets // [] | .[]' <<<"$command")
     if [[ "$mode" == preflight ]]; then
         metadata=$(cargo "+$nightly" metadata --locked --no-deps --format-version 1 --manifest-path "$manifest") || die "focused Cargo metadata failed"
@@ -67,16 +68,18 @@ focus_cargo() (
         kind=$(jq -er .kind <<<"$value")
         name=$(jq -r '.name // ""' <<<"$value")
         if [[ "$mode" == preflight ]]; then
-            jq -e --arg p "$package" --arg k "$kind" --arg n "$name" '
+            jq -e --arg p "$package" --arg k "$kind" --arg n "$name" --argjson workspace "$workspace" '
                 def matches($kind):
                    if $kind=="lib" then any(.kind[]; IN("lib","rlib","dylib","cdylib","staticlib","proc-macro"))
                    elif $kind=="all-targets" then true
                    elif $kind=="bins" then (.kind|index("bin")!=null)
-                   elif $kind=="tests" then (.kind|index("test")!=null)
+                   elif $kind=="tests" then (.test==true or (.kind|index("test")!=null))
                    elif $kind=="examples" then (.kind|index("example")!=null)
-                   elif $kind=="benches" then (.kind|index("bench")!=null)
+                   elif $kind=="benches" then (.bench==true or (.kind|index("bench")!=null))
                    else (.kind|index($kind)!=null) end;
-                any(.packages[]|select(.name==$p)|.targets[]; matches($k) and ($n=="" or .name==$n))
+                (if $workspace then .workspace_members else .workspace_default_members end) as $members |
+                any(.packages[] | select(if $p!="" then .name==$p else (.id as $id | $members|index($id)!=null) end) | .targets[];
+                    matches($k) and ($n=="" or .name==$n))
             ' <<<"$metadata" >/dev/null || die "focused target missing: $package --$kind $name"
         fi
         argv+=("--$kind")

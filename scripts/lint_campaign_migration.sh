@@ -17,7 +17,8 @@ migration_preflight_source() (
     if [[ "$status" != failed ]] && ! git_repo merge-base --is-ancestor "$revision" "$tip"; then
         # Test the current integrated tree when possible. A real Git
         # conflict remains a source conflict for the normal validator.
-        if git -c user.name="Campaign migration" -c user.email="campaign@localhost" merge --no-edit --no-ff "$tip" >/dev/null 2>&1; then
+        git checkout --quiet --detach "$tip"
+        if git -c user.name="Campaign migration" -c user.email="campaign@localhost" merge --no-edit --no-ff "$revision" >/dev/null 2>&1; then
             focused_gate preflight "$focus"
         else
             [[ -n $(git diff --name-only --diff-filter=U) ]] || die "cannot construct migration candidate"
@@ -74,6 +75,15 @@ migrate_campaign() {
         flock -x "$coordinator_fd"
     fi
     lock_claims
+    # Older pinned worker processes do not yet hold operation.lock. Their
+    # existing per-worker locks still prevent migration during active work.
+    local worker_lock worker_guard
+    shopt -s nullglob
+    for worker_lock in "$state/locks/"*.lock; do
+        case "${worker_lock##*/}" in inventory-*|close-issue-*) continue ;; esac
+        exec {worker_guard}>"$worker_lock"
+        flock -xn "$worker_guard" || die "active worker operation: ${worker_lock##*/}"
+    done
     if [[ -f "$state/migration-active" && $(<"$state/migration-active") != "$digest" ]]; then
         die "resume the existing migration with its original specification"
     fi
@@ -148,7 +158,8 @@ migrate_campaign() {
     # pointer is also resumable. Refuse to apply it over an unrelated config.
     if [[ ! -f "$state/migration-active" ]]; then
         cmp -s "$config" "$journal/old-config.json" || die "prepared migration no longer matches live config"
-        [[ "$(remote_tip)" == "$(<"$journal/target-tip")" ]] || die "target advanced after migration preparation; review and prepare a new specification"
+        # No live mutation has happened yet; the target and selections are
+        # rechecked before applying the immutable prepared records.
         printf '%s\n' "$digest" >"$state/migration-active.tmp"
         mv -- "$state/migration-active.tmp" "$state/migration-active"
     fi
@@ -163,8 +174,14 @@ migrate_campaign() {
         die "live configuration changed during migration"
     fi
     provider=$(jq -r '.smoke_provider // ""' "$journal/new-config.json")
-    migration_preflight_target "$(remote_tip)" "$provider"
+    tip=$(remote_tip)
+    migration_preflight_target "$tip" "$provider"
     shopt -s nullglob
+    if [[ "$tip" != "$(<"$journal/target-tip")" ]]; then
+        for record in "$journal/new-queue/"*.json; do
+            migration_preflight_source "$(jq -er .source "$record")" "$(jq -ec .focused "$record")" "$tip" "$(jq -er .status "$record")"
+        done
+    fi
     for record in "$journal/new-queue/"*.json; do
         job=${record##*/}
         if ! cmp -s "$state/queue/$job" "$journal/old-queue/$job" && ! cmp -s "$state/queue/$job" "$record"; then

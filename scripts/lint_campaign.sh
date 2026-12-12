@@ -501,6 +501,7 @@ rustup_home=$(jq -r '.rustup_home // ""' "$config")
 direct_default=$(jq -r '.direct_default // false' "$config")
 if [[ "$action" == serve && ! -e "$registry" && ( -f "$state/finished" || -f "$state/stopped" ) ]]; then exit 0; fi
 [[ -f "$registry" && "$(cat "$registry")" == "$state" ]] || die "campaign not active"
+if [[ "$action" != migrate && -e "$state/migration-active" ]]; then die "resume the unfinished configuration migration"; fi
 if [[ "$action" != migrate && "$action" != retarget && -e "$state/migrating" ]]; then die "campaign migration in progress"; fi
 if [[ "$action" != migrate ]]; then use_campaign_rustup; fi
 case "$action" in
