@@ -20,4 +20,8 @@ if [[ -z $host ]]; then
     [[ $(sha256sum --binary < "$host" | cut -d ' ' -f1) == "$expected" ]] || { echo 'Source policy host digest mismatch' >&2; exit 2; }
     chmod 0755 "$host"
 fi
-"$host" "$here/run.sh" "$module" "$@"
+# Resolve the invoking shell rather than searching PATH in the native host:
+# Windows also ships a bash.exe that launches WSL, not Git Bash.
+shell=$BASH
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) shell=$(cygpath -aw "$shell");; esac
+"$host" "$shell" "$here/run.sh" "$module" "$@"

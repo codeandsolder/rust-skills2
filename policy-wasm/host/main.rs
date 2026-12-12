@@ -70,13 +70,14 @@ fn shell_path(path: &Path) -> String {
 }
 
 struct Guest {
+    shell: PathBuf,
     runner: PathBuf,
     module: PathBuf,
 }
 impl Guest {
     fn invoke(&self, root: &Path, mode: &str, input: &Value) -> Result<Value> {
         let output = checked(
-            Command::new("bash").args([
+            Command::new(&self.shell).args([
                 shell_path(&self.runner),
                 shell_path(&self.module),
                 shell_path(root),
@@ -214,15 +215,16 @@ fn licenses(guest: &Guest, toolchain: &str, selectors: &[String]) -> Result<u8> 
 
 fn run() -> Result<u8> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [runner, module, operation, toolchain, rest @ ..] = args.as_slice() else {
+    let [shell, runner, module, operation, toolchain, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: source-policy-host RUNNER MODULE check|licenses NIGHTLY [ARGS...]".into(),
+            "usage: source-policy-host SHELL RUNNER MODULE check|licenses NIGHTLY [ARGS...]".into(),
         );
     };
     if !regex::Regex::new(r"^nightly-\d{4}-\d{2}-\d{2}$")?.is_match(toolchain) {
         return Err("Expected dated nightly compiler".into());
     }
     let guest = Guest {
+        shell: Path::new(shell).canonicalize()?,
         runner: Path::new(runner).canonicalize()?,
         module: Path::new(module).canonicalize()?,
     };
