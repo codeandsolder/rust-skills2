@@ -56,6 +56,13 @@ fn main() {
 
 The null/size checks do not establish pointer validity. This remains an unsafe entry point. For exports, add an explicit externally supported symbol and a matching header or generated binding; the example focuses on the adapter and does not export a symbol.
 
+Test the ABI with an independently compiled foreign caller, including both
+boolean return values where relevant. Rust 1.99.0 had an x86-64 FFI boolean
+return code-generation regression fixed in
+[1.99.1](https://github.com/rust-lang/rust/releases/tag/1.99.1); use the
+patched compiler rather than changing a correctly specified ABI to
+work around that regression.
+
 ## Boundary Checklist
 
 - Use ABI-compatible types, explicit layout where appropriate, and validate incoming integers before constructing restricted Rust types such as enums or references.
