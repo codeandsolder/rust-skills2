@@ -44,9 +44,13 @@ case "$(uname -s)" in
         LC_ALL=en_US.UTF-8 tar -xf "$output/test-skill.zip" -C "$scratch/extracted"
         ;;
     MINGW*|MSYS*|CYGWIN*)
-        # The Windows system tar is libarchive; Git Bash may have GNU tar.
-        MSYS2_ARG_CONV_EXCL='*' "$(cygpath -S)/tar.exe" -xf \
-            "$(cygpath -aw "$output/test-skill.zip")" -C "$(cygpath -aw "$scratch/extracted")"
+        # Windows libarchive's filename conversion can reject UTF-8 ZIP entries
+        # outside its active code page. Use the independent .NET ZIP reader,
+        # passing native Unicode paths without MSYS rewriting.
+        # shellcheck disable=SC2016 # PowerShell, not Bash, owns $args.
+        MSYS2_ARG_CONV_EXCL='*' pwsh -NoProfile -NonInteractive -CommandWithArgs \
+            '[System.IO.Compression.ZipFile]::ExtractToDirectory($args[0], $args[1])' \
+            "$(cygpath -aw "$output/test-skill.zip")" "$(cygpath -aw "$scratch/extracted")"
         ;;
     *) unzip -q "$output/test-skill.zip" -d "$scratch/extracted" ;;
 esac
