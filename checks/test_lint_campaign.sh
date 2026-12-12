@@ -36,6 +36,7 @@ bash "$SKILLS/checks/test_lint_campaign_priority.sh"
 bash "$SKILLS/checks/test_lint_campaign_coordinator.sh"
 bash "$SKILLS/checks/test_lint_campaign_main.sh"
 bash "$SKILLS/checks/test_lint_campaign_single.sh"
+bash "$SKILLS/checks/test_lint_campaign_focus.sh"
 export RUST_SKILLS2_ALLOW_TEST_PANICS=true
 # Deliberately supply an undersized inherited value: the campaign must clamp it.
 export CARGO_BUILD_JOBS=1
@@ -45,6 +46,7 @@ git -C "$tmp/repo" config user.name "Lint campaign test"
 git -C "$tmp/repo" config user.email "test@example.invalid"
 git -C "$tmp/repo" remote add origin "$tmp/origin.git"
 mkdir "$tmp/repo/src" "$tmp/repo/tests" "$tmp/repo/shared"
+printf '[toolchain]\nchannel = "%s"\n' "$channel" >"$tmp/repo/rust-toolchain.toml"
 cat >"$tmp/repo/Cargo.toml" <<'TOML'
 [package]
 name = "campaign-fixture"
@@ -95,11 +97,15 @@ for channel in nightly $(rustup toolchain list | sed -nE 's/^(nightly-[0-9]{4}-[
     compiler=$(rustup which --toolchain "$channel" rustc)
     ln -s "$(dirname "$(dirname "$compiler")")" "$pinned/toolchains/$channel-$host"
 done
-if run upgrade "$pinned"; then echo "unpaused migration accepted" >&2; exit 1; fi
+jq -n --arg home "$pinned" --arg nightly "$LINT_CAMPAIGN_NIGHTLY" \
+    --arg smoke "$(jq -er .smoke "$state/config.json")" \
+    '{nightly:$nightly,rustup_home:$home,smoke:{kind:"custom",command:$smoke},focused:{}}' >"$tmp/migration.json"
+if run migrate "$tmp/migration.json"; then echo "unpaused migration accepted" >&2; exit 1; fi
 touch "$state/migrating"
-if run upgrade "$tmp/absent"; then echo "missing Rustup home accepted" >&2; exit 1; fi
+jq --arg home "$tmp/absent" '.rustup_home=$home' "$tmp/migration.json" >"$tmp/bad-migration.json"
+if run migrate "$tmp/bad-migration.json"; then echo "missing Rustup home accepted" >&2; exit 1; fi
 [[ -e "$state/migrating" ]]
-run upgrade "$pinned"
+run migrate "$tmp/migration.json"
 [[ "$(jq -r .rustup_home "$state/config.json")" == "$pinned" ]]
 [[ ! -e "$state/migrating" ]]
 [[ "$(jq length "$state/inventory/$baseline.json")" == 3 ]]
@@ -143,7 +149,7 @@ test "$CARGO_BUILD_BUILD_DIR" = "$CARGO_TARGET_DIR"
 cargo +nightly test --locked --lib --no-run --message-format=json | jq -se 'any(.[]; .reason=="compiler-artifact" and .fresh==true and .profile.test==true and (.target.kind|index("lib"))!=null)'
 SH
 )
-run publish one "$reuse_check
+run publish one --custom "$reuse_check
 while ! test -e '$tmp/release-validation'; do sleep 0.1; done"
 run publish two
 [[ "$(git -C "$tmp/repo" ls-remote --heads origin campaign | cut -f1)" == "$baseline" ]]
@@ -183,7 +189,7 @@ run recover 000000003 one
 sed -i 's/345678/345_678/' "$one/src/gamma.rs"
 git -C "$one" add src/gamma.rs
 git -C "$one" commit --quiet -m fix-gamma
-run publish one false
+run publish one --custom false
 run drain
 [[ "$(jq -r .status "$state/queue/000000004.json")" == failed ]]
 run recover 000000004 one
@@ -229,30 +235,45 @@ git -C "$one" add NOTES.md src/alpha.rs
 git -C "$one" commit --quiet -m 'refactor alpha'
 if run publish one; then echo "missing focused gate accepted" >&2; exit 1; fi
 if run publish one 'cargo +stable test --locked'; then echo "stable submission accepted" >&2; exit 1; fi
-run publish one 'cargo +nightly test --locked'
+run publish one --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 # Exercise the one-time migration of a legacy live queue, not a compatibility
 # execution path. Keep original command and toolchain metadata for audit.
 jq '.stable="stable" | .stable_version="legacy" | .smoke="cargo +stable test --locked"' "$state/config.json" >"$state/config.tmp"
 mv "$state/config.tmp" "$state/config.json"
 jq '.focused="cargo +stable test --locked"' "$state/queue/000000001.json" >"$state/queue/000000001.tmp"
 mv "$state/queue/000000001.tmp" "$state/queue/000000001.json"
-if run upgrade; then echo "unpaused compiler migration accepted" >&2; exit 1; fi
+source_before=$(jq -er .source "$state/queue/000000001.json")
+jq -n --arg nightly "$LINT_CAMPAIGN_NIGHTLY" --arg home "$pinned" \
+    '{nightly:$nightly,rustup_home:$home,smoke:{kind:"custom",command:"cargo +nightly test --locked"},focused:{}}' >"$tmp/migration.json"
+if run migrate "$tmp/migration.json"; then echo "unpaused compiler migration accepted" >&2; exit 1; fi
 touch "$state/migrating"
-run upgrade
+if run migrate "$tmp/migration.json"; then echo "implicit legacy migration accepted" >&2; exit 1; fi
+jq '.focused["000000001"]={kind:"cargo",commands:[{manifest:"Cargo.toml",subcommand:"test"}]}' "$tmp/migration.json" >"$tmp/migration-replacement.json"
+run migrate "$tmp/migration-replacement.json"
 jq -e 'has("stable")|not' "$state/config.json"
 jq -e '.smoke=="cargo +nightly test --locked"' "$state/config.json"
-jq -e '.focused=="cargo +nightly test --locked"' "$state/queue/000000001.json"
-jq -e '.focused=="cargo +stable test --locked"' "$state/migrations/nightly-only/queue/000000001.json"
+jq -e --arg source "$source_before" '.focused.kind=="cargo" and .source==$source and .status=="pending"' "$state/queue/000000001.json"
+journal=$(find "$state/migrations" -name committed -printf '%h\n')
+jq -e '.focused=="cargo +stable test --locked"' "$journal/old-queue/000000001.json"
+# Simulate interruption after applying the queue record, before committing
+# the configuration. Resuming the same journal must complete idempotently.
+cp "$journal/old-config.json" "$state/config.json"
+rm "$journal/committed"
+printf '%s\n' "${journal##*/}" >"$state/migration-active"
+touch "$state/migrating"
+run migrate "$tmp/migration-replacement.json"
+jq -e --arg source "$source_before" '.source==$source and .status=="pending" and .focused.kind=="cargo"' "$state/queue/000000001.json"
+[[ ! -e "$state/migration-active" && ! -e "$state/migrating" && -e "$journal/committed" ]]
 if run claim-issue other 103; then echo "pending dependency accepted" >&2; exit 1; fi
 printf '// Refactor beta.\n' >>"$two/shared/beta.rs"
 git -C "$two" add shared/beta.rs
 git -C "$two" commit --quiet -m 'refactor beta'
-run publish two false
+run publish two --custom false
 run drain
 [[ "$(run issues | jq -r 'map(.status)|join(",")')" == 'published,failed,ready,blocked' ]]
 run recover 000000002 two
 [[ "$(jq -r .issue "$state/claims/two.json")" == 102 ]]
-run publish two 'cargo +nightly test --locked'
+run publish two --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 run claim-issue one
 [[ "$(jq -r .issue "$state/claims/one.json")" == 103 ]]
@@ -260,7 +281,7 @@ run claim-issue one
 sed -i 's/123_456/123456/' "$one/src/alpha.rs"
 git -C "$one" add src/alpha.rs
 git -C "$one" commit --quiet -m 'introduce lint regression'
-run publish one 'cargo +nightly test --locked'
+run publish one --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 [[ "$(run issues | jq -r 'map(.status)|join(",")')" == 'published,published,failed,blocked' ]]
 run recover 000000004 one
@@ -268,7 +289,7 @@ sed -i 's/123456/123_456/' "$one/src/alpha.rs"
 printf '// Follow-up alpha.\n' >>"$one/src/alpha.rs"
 git -C "$one" add src/alpha.rs
 git -C "$one" commit --quiet -m 'finish follow-up alpha'
-run publish one 'cargo +nightly test --locked'
+run publish one --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 if run finish true; then echo "finish accepted incomplete issues" >&2; exit 1; fi
 run claim-issue one
@@ -278,7 +299,7 @@ mkdir -p "$one/docs"
 printf '# Combined result\n' >"$one/docs/example.md"
 git -C "$one" add docs/example.md
 git -C "$one" commit --quiet -m 'document combined result'
-run publish one 'cargo +nightly test --locked'
+run publish one --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 [[ "$(run issues | jq -r 'map(.status)|join(",")')" == 'published,published,published,published' ]]
 # Amend a live manifest; preserve completed records and reject bad DAGs.
@@ -300,8 +321,8 @@ for checkout in "$one" "$two"; do
     git -C "$checkout" add src/alpha.rs
     git -C "$checkout" commit --quiet -m 'overlapping alpha edit'
 done
-run publish one 'cargo +nightly test --locked'
-run publish two 'cargo +nightly test --locked'
+run publish one --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
+run publish two --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 [[ "$(jq -r .status "$state/queue/000000007.json")" == published ]]
 [[ "$(jq -r .status "$state/queue/000000008.json")" == failed ]]
@@ -311,7 +332,7 @@ run recover 000000008 two
 printf 'pub const ALPHA: u32 = 123_459;\n// Refactor alpha.\n// Follow-up alpha.\n' >"$two/src/alpha.rs"
 git -C "$two" add src/alpha.rs
 git -C "$two" commit --quiet --no-edit
-run publish two 'cargo +nightly test --locked'
+run publish two --cargo '[{"manifest":"Cargo.toml","subcommand":"test"}]'
 run drain
 [[ "$(run issues | jq -r 'map(.status)|join(",")')" == 'published,published,published,published,published,published' ]]
 run finish 'cargo +nightly test --locked'

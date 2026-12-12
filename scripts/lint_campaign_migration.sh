@@ -1,0 +1,194 @@
+# shellcheck shell=bash
+# Paused migration: prepare immutable replacement records before changing any
+# live configuration. The journal remains authoritative through interruption.
+# shellcheck disable=SC2154
+migration_write() {
+    local source=$1 destination=$2
+    cp -- "$source" "$destination.migration-tmp"
+    mv -- "$destination.migration-tmp" "$destination"
+}
+migration_preflight_source() (
+    local revision=$1 focus=$2 tip=$3 status=$4 temporary
+    temporary=$(mktemp -d "$workroot/.migration-source.XXXXXXXX")
+    trap 'git_repo worktree remove --force "$temporary" >/dev/null 2>&1 || true; rmdir "$temporary" 2>/dev/null || true' EXIT
+    git_repo worktree add --quiet --detach "$temporary" "$revision"
+    cd "$temporary" || exit
+    focused_gate preflight "$focus"
+    if [[ "$status" != failed ]] && ! git_repo merge-base --is-ancestor "$revision" "$tip"; then
+        # Test the current integrated tree when possible. A real Git
+        # conflict remains a source conflict for the normal validator.
+        if git -c user.name="Campaign migration" -c user.email="campaign@localhost" merge --no-edit --no-ff "$tip" >/dev/null 2>&1; then
+            focused_gate preflight "$focus"
+        else
+            [[ -n $(git diff --name-only --diff-filter=U) ]] || die "cannot construct migration candidate"
+            say "source $revision conflicts with target; preserving its existing queue state"
+            git merge --abort
+        fi
+    fi
+)
+migration_preflight_target() (
+    local tip=$1 provider=$2 temporary build pin
+    temporary=$(mktemp -d "$workroot/.migration-target.XXXXXXXX")
+    build=$(mktemp -d "$state/build/migration.XXXXXXXX")
+    trap 'git_repo worktree remove --force "$temporary" >/dev/null 2>&1 || true; rmdir "$temporary" 2>/dev/null || true; rm -rf -- "$build"' EXIT
+    git_repo worktree add --quiet --detach "$temporary" "$tip"
+    cd "$temporary" || exit
+    if [[ -f rust-toolchain.toml && ! -L rust-toolchain.toml && ! -e rust-toolchain ]]; then
+        # The installed Rustup toolchain resolver is authoritative, not a
+        # regex over a potentially differently formatted TOML manifest.
+        pin=$(unset RUSTUP_TOOLCHAIN; rustup show active-toolchain)
+        [[ "${pin%% *}" == "$nightly-"* || "${pin%% *}" == "$nightly" ]] || die "target toolchain pin disagrees: $pin"
+    else
+        die "campaign migration target requires a native rust-toolchain.toml pin"
+    fi
+    if [[ -n "$provider" ]]; then
+        configure_campaign_build "$build"
+        bash "$SKILLS/scripts/lint_campaign_ci.sh" "$tip" "$target" "$SKILLS" "$provider" "$build/receipt.json" --preflight
+    fi
+)
+migrate_campaign() {
+    local spec=$1 plan journal digest temporary tip provider replacement record job status focus revision
+    local old_version old_revision coordinator coordinator_fd archive_inventory new_smoke
+    [[ -e "$state/migrating" ]] || die "pause the campaign before migration"
+    clean_policy
+    need_cache
+    jq -e '
+      type=="object" and (keys-["nightly","rustup_home","smoke","focused"]|length)==0 and
+      (.nightly|type=="string" and test("^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and
+      (.rustup_home|type=="string" and startswith("/")) and
+      (.smoke|type=="object" and
+       (if .kind=="provider" then (keys==["kind","repository"] and (.repository|type=="string" and startswith("/")))
+        elif .kind=="custom" then (keys==["command","kind"] and (.command|type=="string" and length>0))
+        else false end)) and
+      (.focused|type=="object" and all(keys[];test("^[0-9]{9}$")))
+    ' "$spec" >/dev/null || die "invalid migration specification"
+    # Canonicalize the complete spec for resumability across whitespace changes.
+    plan=$(jq -cS . "$spec")
+    digest=$(printf '%s\n%s' "$(git -C "$SKILLS" rev-parse HEAD)" "$plan" | sha256sum | cut -d' ' -f1)
+    journal="$state/migrations/$digest"
+    mkdir -p "$state/migrations"
+    validator_lock
+    coordinator=$(configured_coordinator)
+    if [[ -n "$coordinator" ]]; then
+        exec {coordinator_fd}>"$(dirname "$coordinator")/registry.lock"
+        flock -x "$coordinator_fd"
+    fi
+    lock_claims
+    if [[ -f "$state/migration-active" && $(<"$state/migration-active") != "$digest" ]]; then
+        die "resume the existing migration with its original specification"
+    fi
+    if [[ -f "$journal/committed" ]] && cmp -s "$config" "$journal/new-config.json"; then
+        rm -f -- "$state/migration-active" "$state/migrating"
+        say "migration already committed; pause released"
+        return
+    fi
+    if [[ ! -f "$journal/prepared" ]]; then
+        [[ ! -f "$state/migration-active" ]] || die "incomplete migration journal"
+        temporary=$(mktemp -d "$state/migrations/.prepare.XXXXXXXX")
+        (
+            trap 'rm -rf -- "$temporary"' EXIT
+            mkdir "$temporary/old-queue" "$temporary/new-queue"
+            cp -- "$config" "$temporary/old-config.json"
+            printf '%s\n' "$plan" >"$temporary/spec.json"
+            old_version=$nightly_version; old_revision=$skills_revision
+            nightly=$(jq -er .nightly <<<"$plan")
+            rustup_home=$(jq -er .rustup_home <<<"$plan")
+            use_campaign_rustup
+            nightly_version=$(rustc "+$nightly" --version)
+            check_compilers
+            skills_revision=$(git -C "$SKILLS" rev-parse HEAD)
+            provider=''
+            if [[ $(jq -er .smoke.kind <<<"$plan") == provider ]]; then
+                provider=$(realpath -e "$(jq -er .smoke.repository <<<"$plan")")
+                git -C "$provider" rev-parse --git-dir >/dev/null
+                # shellcheck disable=SC2016 # positional arguments bind at execution
+                printf -v new_smoke 'bash %q "$1" "$2" %q %q "$3"' "$SKILLS/scripts/lint_campaign_ci.sh" "$SKILLS" "$provider"
+            else
+                new_smoke=$(jq -er .smoke.command <<<"$plan")
+                bash -n -c "$new_smoke"
+            fi
+            tip=$(remote_tip)
+            migration_preflight_target "$tip" "$provider"
+            # Every unresolved record keeps its source, status, scope and
+            # oracle. Old shell strings require an explicit operator choice.
+            shopt -s nullglob
+            local -a unresolved=()
+            for record in "$state/queue/"*.json; do
+                status=$(jq -er .status "$record")
+                case "$status" in staging|pending|running|failed) ;; *) continue ;; esac
+                job=$(jq -er .job "$record")
+                unresolved+=("$job")
+                focus=$(jq -ec --arg job "$job" --slurpfile rec "$record" '.focused[$job] // $rec[0].focused' <<<"$plan")
+                focus_require "$focus"
+                revision=$(jq -er .source "$record")
+                migration_preflight_source "$revision" "$focus" "$tip" "$status"
+                cp -- "$record" "$temporary/old-queue/$job.json"
+                jq --argjson focus "$focus" '.focused=$focus' "$record" >"$temporary/new-queue/$job.json"
+            done
+            replacement=$(printf '%s\n' "${unresolved[@]}" | jq -Rsc 'split("\n")|map(select(length>0))')
+            jq -e --argjson unresolved "$replacement" '(.focused|keys)-$unresolved|length==0' <<<"$plan" >/dev/null ||
+                die "focused replacements must refer to unresolved jobs"
+            archive_inventory=false
+            if [[ "$old_version" != "$nightly_version" ]] ||
+               ! git -C "$SKILLS" diff --quiet "$old_revision" "$skills_revision" -- scripts/strict_clippy.sh scripts/toolchain-pin.sh policy-wasm .github/actions/rust-strict; then
+                archive_inventory=true
+            fi
+            jq --arg rev "$skills_revision" --arg home "$rustup_home" --arg nightly "$nightly" \
+                --arg nv "$nightly_version" --arg smoke "$new_smoke" --arg provider "$provider" \
+                '.skills_revision=$rev | .rustup_home=$home | .nightly=$nightly | .nightly_version=$nv |
+                 .smoke=$smoke | .smoke_provider=$provider | del(.stable,.stable_version)' "$config" >"$temporary/new-config.json"
+            printf '%s\n' "$archive_inventory" >"$temporary/archive-inventory"
+            printf '%s\n' "$tip" >"$temporary/target-tip"
+            touch "$temporary/prepared"
+            [[ ! -e "$journal" ]] || die "migration already recorded"
+            mv -- "$temporary" "$journal"
+        )
+    fi
+    # A prepared journal is immutable. A crash before creating the active
+    # pointer is also resumable. Refuse to apply it over an unrelated config.
+    if [[ ! -f "$state/migration-active" ]]; then
+        cmp -s "$config" "$journal/old-config.json" || die "prepared migration no longer matches live config"
+        [[ "$(remote_tip)" == "$(<"$journal/target-tip")" ]] || die "target advanced after migration preparation; review and prepare a new specification"
+        printf '%s\n' "$digest" >"$state/migration-active.tmp"
+        mv -- "$state/migration-active.tmp" "$state/migration-active"
+    fi
+    [[ "$(git -C "$SKILLS" rev-parse HEAD)" == "$(jq -er .skills_revision "$journal/new-config.json")" ]] ||
+        die "resume using the prepared policy revision"
+    nightly=$(jq -er .nightly "$journal/new-config.json")
+    nightly_version=$(jq -er .nightly_version "$journal/new-config.json")
+    rustup_home=$(jq -er .rustup_home "$journal/new-config.json")
+    use_campaign_rustup
+    check_compilers
+    if ! cmp -s "$config" "$journal/old-config.json" && ! cmp -s "$config" "$journal/new-config.json"; then
+        die "live configuration changed during migration"
+    fi
+    provider=$(jq -r '.smoke_provider // ""' "$journal/new-config.json")
+    migration_preflight_target "$(remote_tip)" "$provider"
+    shopt -s nullglob
+    for record in "$journal/new-queue/"*.json; do
+        job=${record##*/}
+        if ! cmp -s "$state/queue/$job" "$journal/old-queue/$job" && ! cmp -s "$state/queue/$job" "$record"; then
+            die "queue identity changed during paused migration: $job"
+        fi
+        migration_write "$record" "$state/queue/$job"
+    done
+    if [[ $(<"$journal/archive-inventory") == true ]]; then
+        if [[ ! -e "$journal/inventory" ]]; then mv -- "$state/inventory" "$journal/inventory"; fi
+        mkdir -p "$state/inventory"
+    fi
+    if [[ -n "$coordinator" ]]; then
+        # Merge only this campaign's metadata into the live registry under
+        # the same exclusive lock used to synchronize publication decisions.
+        jq --arg state "$state" --slurpfile new "$journal/new-config.json" '
+          .repositories |= with_entries(if .value.state==$state then
+            .value += ($new[0]|{nightly,nightly_version,rustup_home,skills_revision,smoke,smoke_provider}) else . end)
+        ' "$coordinator" >"$coordinator.migration-tmp"
+        mv -- "$coordinator.migration-tmp" "$coordinator"
+    fi
+    migration_write "$journal/new-config.json" "$config"
+    touch "$journal/committed"
+    rm -f -- "$state/migration-active" "$state/migrating"
+    unlock_claims
+    validator_unlock
+    say "migrated campaign configuration; journal: $journal"
+}

@@ -48,13 +48,13 @@ flock -x 9
 jq '.external_gates += [{issue:"consumer#1",requires:["producer#2"]}] | .external_gates |= unique' "$registry" > "$registry.tmp"
 mv "$registry.tmp" "$registry"
 GATE
-run consumer publish w1 "bash '$tmp/add-gate.sh' '$registry'"
+run consumer publish w1 --custom "bash '$tmp/add-gate.sh' '$registry'"
 run consumer drain
 [[ $(jq -er .status "$tmp/consumer-state/queue/000000001.json") == pending ]]
 [[ $(git --git-dir="$tmp/consumer.git" show main:README.md) == initial ]]
 run consumer queue-plan | jq -e '.next == null and (.jobs[] | select(.reference=="consumer#1") | .waiting_for == ["producer#1"])' >/dev/null
 prepare producer 1 README.md
-run producer publish w1 'test -f README.md'
+run producer publish w1 --custom 'test -f README.md'
 run producer drain
 [[ $(jq -er .status "$tmp/producer-state/queue/000000001.json") == published ]]
 run consumer drain
@@ -63,7 +63,7 @@ run consumer drain
 [[ -f "$tmp/consumer-state/logs/queue-000000001.blocked" ]]
 run consumer queue-plan | jq -e '.next == null and (.jobs[] | select(.reference=="consumer#1") | .waiting_for == ["producer#2"])' >/dev/null
 prepare producer 2 second.md
-run producer publish w2 'test -f second.md'
+run producer publish w2 --custom 'test -f second.md'
 run producer drain
 run consumer drain
 [[ $(jq -er .status "$tmp/consumer-state/queue/000000001.json") == published ]]
@@ -102,8 +102,8 @@ run producer amend-issues "$tmp/producer-reprioritized.json"
 run producer issues | jq -e 'any(.[]; .id=="4" and .status=="claimed" and .effective_priority==5)' >/dev/null
 jq 'map(if .id=="4" then .paths=["README.md"] else . end)' "$tmp/producer-reprioritized.json" > "$tmp/producer-invalid.json"
 if run producer amend-issues "$tmp/producer-invalid.json"; then echo "started task scope mutation accepted" >&2; exit 1; fi
-NGSPICE_BIN="$tmp/oracle-ordinary" run producer publish w3 "printf '3\n' >> '$tmp/priority-order'"
-NGSPICE_BIN="$tmp/oracle-accelerator" run producer publish w4 "printf '4\n' >> '$tmp/priority-order'"
+NGSPICE_BIN="$tmp/oracle-ordinary" run producer publish w3 --custom "printf '3\n' >> '$tmp/priority-order'"
+NGSPICE_BIN="$tmp/oracle-accelerator" run producer publish w4 --custom "printf '4\n' >> '$tmp/priority-order'"
 run producer queue-plan | jq -e '.next=="000000004"' >/dev/null
 run producer drain
 [[ $(<"$tmp/priority-order") == $'4\n3' ]]
@@ -127,7 +127,7 @@ if run producer retire-issue 6 "obsolete"; then echo "retired required issue" >&
 if run producer retire-issue 4 "obsolete"; then echo "retired published issue" >&2; exit 1; fi
 prepare producer 5 third.md
 if run producer retire-issue 5 "obsolete"; then echo "retired active claim" >&2; exit 1; fi
-run producer publish w5 "touch '$tmp/should-not-run'"
+run producer publish w5 --custom "touch '$tmp/should-not-run'"
 old_tip=$(git --git-dir="$tmp/producer.git" rev-parse main)
 run producer retire-issue 5 "superseded by independent tests"
 run producer issues | jq -e 'any(.[]; .id=="5" and .status=="retired")' >/dev/null

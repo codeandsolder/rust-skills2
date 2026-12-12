@@ -79,7 +79,7 @@ claim_edit() {
 }
 submit() {
     local issue=$1 command=$2
-    run publish "w$issue" "$command"
+    run publish "w$issue" --custom "$command"
 }
 status() { jq -er .status "$state/queue/$(printf '%09d' "$1").json"; }
 accepted() { cat "$state/queue/$(printf '%09d' "$1").merged"; }

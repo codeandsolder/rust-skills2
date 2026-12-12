@@ -22,15 +22,40 @@ installation available until the campaign is finished. Initialize with
 `LINT_CAMPAIGN_RUSTUP_HOME=/absolute/path/to/pinned-rustup`; the campaign
 persists that home and exports it for workers, validation and focused tests.
 
-To adopt the same isolation in an existing campaign, pause new commands
-with the state's `migrating` marker, stop the sole validator, and wait
-for any in-flight worker commands to exit. Run
-`lint_campaign.sh upgrade STATE /absolute/path/to/pinned-rustup` from the
-updated clean policy checkout, then restart the existing validator service.
-Upgrade checks both pinned compiler versions and preserves the lint policy,
-claims, and inventories. If a validator was interrupted while using a
-different compiler, discard any inventory computed with that compiler
-before restarting; the durable running queue job is retried automatically.
+For configuration changes, pause the campaign with the state's
+`migrating` marker, stop the sole validator and let active worker commands
+finish. Run `lint_campaign.sh migrate STATE SPECIFICATION.json` from the
+new, clean policy checkout. The specification is explicit:
+
+```json
+{
+  "nightly": "nightly-2026-12-03",
+  "rustup_home": "/absolute/path/to/pinned-rustup",
+  "smoke": {"kind": "provider", "repository": "/absolute/ci-workflows"},
+  "focused": {
+    "000000238": {
+      "kind": "cargo",
+      "commands": [{"manifest":"Cargo.toml","subcommand":"test","package":"example","targets":[{"kind":"test","name":"regression"}]}]
+    }
+  }
+}
+```
+
+The native target pin and installed compiler must agree. The provider
+is resolved from the protected policy's exact pin; the canonical provider
+plan is checked before resuming the queue. For a genuinely custom smoke
+use `{"kind":"custom","command":"..."}`, retaining the documented three
+positional arguments. Every unresolved legacy focused shell string needs an
+explicit replacement; existing typed contracts are retained unless replaced.
+A custom focused replacement is `{"kind":"custom","command":"..."}`.
+Published records remain immutable. Failed jobs stay failed.
+
+The migration takes an exclusive configuration lease and journals old/new
+records in `STATE/migrations/`. Incompatible inventory snapshots are
+archived. If interrupted after preparation, leave the pause marker in place
+and rerun the identical specification with the same policy revision; the
+journal resumes without changing source identities or losing failure history.
+Only a completed migration clears the pause. Restart the validator afterward.
 
 From the **target repository**, with a published temporary branch:
 
@@ -108,14 +133,24 @@ claim it **before** changing it:
 ```bash
 "$tool" extend "$state" agent-1 src/shared_helper.rs tests/regression.rs
 "$tool" checkpoint "$state" agent-1  # optional: save committed work remotely
-"$tool" publish "$state" agent-1 'cargo +nightly test --locked --test regression'
+"$tool" publish "$state" agent-1 --cargo '[{"manifest":"Cargo.toml","subcommand":"test","package":"example","targets":[{"kind":"test","name":"regression"}]}]'
 ```
 
 Publication is now **submission**, not synchronous validation. It checks
 the clean commit and file scope, creates a durable queue checkpoint ref,
 transfers the file reservation to the queue, and removes the editor
 worktree. The same worker ID is immediately free to claim another set.
-No compiler runs in this path. Do not wait for the submitted job.
+Cargo focus selections are checked against the exact worker source with
+`cargo metadata --locked --no-deps`, then against the merged candidate
+before shared smoke. No compilation runs at enqueue. Use a package name for
+named targets; it is not inferred from a test name. A Cargo selection is an
+array of invocations with `manifest`, `subcommand`, optional `package` or
+`workspace`, `targets`, typed `flags` (release, profile, target, features,
+all_features, no_default_features, offline, no_run, doc) and trailing
+`args`. Cargo always uses the campaign compiler and locked dependencies.
+Use `--custom COMMAND` for genuine non-Cargo or composite checks; those
+are explicit shell contracts, not parsed Cargo commands. Do not wait for
+the submitted job.
 
 Start exactly one long-lived validator on the shared host. Queue serialization
 does not serialize compilation: the campaign defaults to 32 Cargo jobs
@@ -219,10 +254,10 @@ non-target scratch is discarded after each transaction, and a failed transaction
 idle queue or new drain clears the entire build directory.
 Diagnostic logs and inventory receipts remain in STATE. Disposable baseline
 and final-validation directories use the same build-dir setup and cleanup.
-Stage timings are recorded in the existing gate logs. On upgrade from a
-two-compiler campaign, queued Cargo +stable commands are migrated once to
-+nightly, with original records archived under STATE/migrations/nightly-only.
-New submissions must use nightly.
+Stage timings are recorded in the existing gate logs. Configuration
+migration preserves original unresolved queue records in its journal.
+Never infer or rewrite an arbitrary shell command into a Cargo selector.
+New structured Cargo submissions always use the campaign compiler.
 Issue campaigns immediately validate one ready submission at a time in
 dependency-priority order. The merged candidate is scope-audited and
 runs the configured shared and focused checks against the current target.
@@ -364,9 +399,9 @@ tool independently judged the entire issue's design complete. Do not close
 a GitHub issue merely because a partial implementation passed.
 
 On a topic branch, accepted issue revisions must keep the strict inventory
-empty and run shared and focused gates. On main, the validator runs the
-focused gate on the exact merged candidate and publishes without repeating a
-whole-workspace lint or smoke run. The actual hosted CI workflow owns the
+empty and run shared and focused gates. On main, the validator preflights the focused selection and runs the shared
+smoke gate followed by the focused gate on the exact merged candidate; it
+does not run a separate historical Clippy inventory. The actual hosted CI workflow owns the
 current strict policy and full regression suite; repair failures on main.
 Finish refuses
 while any task remains neither published nor explicitly retired. Use `amend-issues STATE MANIFEST` to add tasks or revise unstarted tasks.

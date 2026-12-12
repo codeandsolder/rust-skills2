@@ -32,12 +32,12 @@ Usage:
   lint_campaign.sh hardware-unhold STATE WORKER RECEIPT RECOVERY_EVIDENCE DEVICE...
   lint_campaign.sh hardware-release STATE WORKER RECEIPT
   lint_campaign.sh checkpoint STATE WORKER
-  lint_campaign.sh publish STATE WORKER [FOCUSED_TEST_COMMAND]  # enqueue only
+  lint_campaign.sh publish STATE WORKER [--cargo JSON | --custom COMMAND]  # enqueue only
   lint_campaign.sh serve STATE                                # one validator
   lint_campaign.sh drain STATE                                # drain once
   lint_campaign.sh results STATE [WORKER]
   lint_campaign.sh recover STATE JOB WORKER
-  lint_campaign.sh upgrade STATE [RUSTUP_HOME]
+  lint_campaign.sh migrate STATE SPECIFICATION.json
   lint_campaign.sh retarget STATE TARGET
   lint_campaign.sh reconcile STATE
   lint_campaign.sh gc STATE [REVIEWED_BRANCH...]
@@ -60,7 +60,7 @@ LINT_CAMPAIGN_NIGHTLY (default nightly) is fixed at init, including the
 actual rustc version. Use nightly for every campaign build and test.
 Set LINT_CAMPAIGN_RUSTUP_HOME to an isolated Rustup home to persist the
 compiler installation for every worker and validator. An active campaign
-can adopt an isolated home with upgrade, only if its compiler versions match.
+can migrate its pinned compiler, Rustup home and smoke contract while paused.
 Cargo compilation concurrency defaults to 32 and is clamped to at least 16.
 Editor claims expire after 15 minutes of inactivity; heartbeat renews a claim.
 worker-run holds the original editor lock throughout a foreground command.
@@ -128,7 +128,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/lint_campaign_focus.sh scripts/lint_campaign_migration.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -319,11 +319,16 @@ validate() {
         # Publication validates the merged candidate, not merely the worker's
         # branch. Every campaign runs its configured shared gate. Pass the
         # actual comparison baseline and target branch.
+        local provider
+        provider=$(jq -r '.smoke_provider // ""' "$config")
+        if [[ -n "$provider" ]]; then
+            bash "$SKILLS/scripts/lint_campaign_ci.sh" "$baseline" "$target" "$SKILLS" "$provider" "$context" --preflight || exit
+        fi
         printf 'Shared smoke command: %s\n' "$smoke"
         started=$SECONDS
         bash -euo pipefail -c "$smoke" campaign-ci "$baseline" "$target" "$context" || exit
         printf 'Timing: shared smoke %ss\n' "$((SECONDS-started))"
-        if [[ -e "$context" || -L "$context" ]]; then
+        if [[ -n "$provider" || -e "$context" || -L "$context" ]]; then
             [[ -f "$context" && ! -L "$context" ]] || die "invalid native build receipt"
             jq -e --arg base "$baseline" --arg head "$revision" --arg branch "$target" \
                 --arg compiler "$nightly" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" '
@@ -337,13 +342,13 @@ validate() {
         fi
         local command oracle job
         started=$SECONDS
-        command=$(jq -er .focused "$record")
+        command=$(jq -ec .focused "$record")
         oracle=$(jq -r '.oracle // ""' "$record")
         job=$(jq -er .job "$record")
         printf 'Focused queue job: %s\nWorker focused command: %s\n' "$job" "$command"
         (
             if [[ -n "$oracle" ]]; then export NGSPICE_BIN="$oracle"; fi
-            bash -euo pipefail -c "$command"
+            focused_gate run "$command"
         ) || exit
         printf 'Timing: focused checks %ss\n' "$((SECONDS-started))"
     ) >"$state/logs/$revision.gate.log" 2>&1 ||
@@ -393,6 +398,10 @@ source "$SKILLS/scripts/lint_campaign_hardware.sh"
 source "$SKILLS/scripts/lint_campaign_lifecycle.sh"
 # shellcheck source=scripts/lint_campaign_gc.sh
 source "$SKILLS/scripts/lint_campaign_gc.sh"
+# shellcheck source=scripts/lint_campaign_focus.sh
+source "$SKILLS/scripts/lint_campaign_focus.sh"
+# shellcheck source=scripts/lint_campaign_migration.sh
+source "$SKILLS/scripts/lint_campaign_migration.sh"
 if [[ "$action" == init || "$action" == init-issues ]]; then
     manifest=''
     if [[ "$action" == init-issues ]]; then
@@ -472,6 +481,14 @@ if [[ "$action" == init || "$action" == init-issues ]]; then
 fi
 state=$(realpath -e "$state")
 config="$state/config.json"
+# Every operation, including the serving validator and worker-run, holds a
+# shared configuration lease. A paused migration needs exclusive ownership.
+exec {operation_fd}>"$state/operation.lock"
+if [[ "$action" == migrate || "$action" == retarget ]]; then
+    flock -xn "$operation_fd" || die "campaign still has an active operation; stop validator and workers"
+else
+    flock -sn "$operation_fd" || die "campaign configuration migration in progress"
+fi
 [[ -f "$config" ]] || die "campaign not initialized"
 repo=$(jq -er .repo "$config"); target=$(jq -er .target "$config")
 base=$(jq -er .base "$config"); id=$(jq -er .id "$config")
@@ -484,8 +501,8 @@ rustup_home=$(jq -r '.rustup_home // ""' "$config")
 direct_default=$(jq -r '.direct_default // false' "$config")
 if [[ "$action" == serve && ! -e "$registry" && ( -f "$state/finished" || -f "$state/stopped" ) ]]; then exit 0; fi
 [[ -f "$registry" && "$(cat "$registry")" == "$state" ]] || die "campaign not active"
-if [[ "$action" != upgrade && "$action" != retarget && -e "$state/migrating" ]]; then die "campaign migration in progress"; fi
-if [[ "$action" != upgrade ]]; then use_campaign_rustup; fi
+if [[ "$action" != migrate && "$action" != retarget && -e "$state/migrating" ]]; then die "campaign migration in progress"; fi
+if [[ "$action" != migrate ]]; then use_campaign_rustup; fi
 case "$action" in
     retarget)
         [[ $# == 1 ]] || die "retarget requires TARGET"
@@ -501,46 +518,9 @@ case "$action" in
     gc)
         reconcile_campaign_refs "$@"
         ;;
-    upgrade)
-        [[ $# -le 1 ]] || die "upgrade accepts an optional isolated Rustup home"
-        if [[ $# -eq 1 ]]; then
-            rustup_home=$1
-            [[ -n "$rustup_home" ]] || die "Rustup home must not be empty"
-            [[ -e "$state/migrating" ]] || die "pause the campaign before changing its Rustup home"
-        fi
-        use_campaign_rustup
-        if [[ -n "$rustup_home" ]]; then check_compilers; fi
-        clean_policy
-        if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
-            git -C "$SKILLS" diff --quiet "$skills_revision" HEAD -- \
-                scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/release-licenses.mjs policy-wasm .github/actions/rust-strict ||
-                die "lint policy changed; cannot reuse existing inventories"
-        fi
-        lock_claims
-        mkdir -p "$state/queue"
-        if jq -e 'has("stable")' "$config" >/dev/null; then
-            [[ -e "$state/migrating" ]] || die "pause campaign before migrating compiler policy"
-            migration="$state/migrations/nightly-only"
-            mkdir -p "$migration/queue"
-            [[ -f "$migration/config.json" ]] || cp -- "$config" "$migration/config.json"
-            shopt -s nullglob
-            for record in "$state/queue/"*.json; do
-                case "$(jq -er .status "$record")" in
-                    staging|pending|running|failed)
-                        backup="$migration/queue/${record##*/}"
-                        [[ -f "$backup" ]] || cp -- "$record" "$backup"
-                        jq '.focused |= gsub("cargo \\+stable "; "cargo +nightly ")' "$record" >"$record.tmp"
-                        mv -- "$record.tmp" "$record"
-                        ;;
-                esac
-            done
-        fi
-        jq --arg rev "$(git -C "$SKILLS" rev-parse HEAD)" --arg home "$rustup_home" \
-            '.skills_revision=$rev | .rustup_home=$home | if has("stable") then (.smoke |= gsub("cargo \\+stable "; "cargo +nightly ")) | del(.stable,.stable_version) else . end' "$config" >"$config.tmp"
-        mv "$config.tmp" "$config"
-        rm -f "$state/migrating"
-        unlock_claims
-        say "upgraded campaign in place; claims preserved"
+    migrate)
+        [[ $# == 1 ]] || die "migrate requires a JSON specification"
+        migrate_campaign "$(realpath -e "$1")"
         ;;
     coordinate)
         [[ $# == 1 ]] || die "coordinate requires REGISTRY"
@@ -813,12 +793,17 @@ case "$action" in
         git_work push origin "$revision:refs/heads/$topic"
         ;;
     publish)
-        [[ $# -ge 1 && $# -le 2 ]] || die "publish requires WORKER [FOCUSED_TEST_COMMAND]"
-        focused=${2:-:}
-        [[ "$focused" != *"cargo +stable"* ]] || die "campaign requires nightly: submit focused command using cargo +nightly"
-        if [[ -f "$state/issues.json" ]]; then
-            [[ $# == 2 && -n "$focused" && "$focused" != : ]] || die "issue submission requires focused regression command"
-        fi
+        case $# in
+            1) focused='{"kind":"none"}' ;;
+            3)
+                case "$2" in
+                    --cargo) focused=$(jq -ce '{kind:"cargo",commands:.}' <<<"$3") || die "invalid Cargo selection JSON" ;;
+                    --custom) focused=$(jq -cn --arg command "$3" '{kind:"custom",command:$command}') ;;
+                    *) die "publish requires --cargo or --custom" ;;
+                esac ;;
+            *) die "publish requires WORKER [--cargo JSON | --custom COMMAND]" ;;
+        esac
+        focus_require "$focused"
         load_worker "$1"; hardware_require_released "$worker"
         if [[ -f "$state/issues.json" ]]; then hardware_require_no_holds "$(hardware_issue)"; fi
         check_tools; clean_at "$work"
