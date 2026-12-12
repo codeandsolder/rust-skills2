@@ -7,7 +7,7 @@ tmp=$(mktemp -d "${LINT_CAMPAIGN_TEST_ROOT:-${RUNNER_TEMP:-/tmp}}/lint-campaign-
 cleanup() {
     local rc=$?
     if ((rc!=0)) && [[ -d "$tmp/state/logs" ]]; then
-        find "$tmp/state/logs" -type f -name '*.log' -exec tail -30 {} +
+        find "$tmp/state/logs" -type f -name '*.log' -exec tail -n 30 {} +
     fi
     rm -rf -- "$tmp"
 }
@@ -61,7 +61,7 @@ run drain
 # The test selected from package a must not execute b's failing same-name test.
 claim_edit two 2 second
 run publish two --cargo "$selection"
-(cd "$repo"; git pull -q --ff-only; git rm -q a/tests/shared.rs; git commit -qm 'Remove integration target'; git push -q origin main)
+(cd "$repo"; git pull -q --ff-only origin main; git rm -q a/tests/shared.rs; git commit -qm 'Remove integration target'; git push -q origin main)
 run drain
 [[ $(jq -er .status "$state/queue/000000002.json") == failed ]]
 [[ $(wc -l <"$tmp/smoke.log") == 1 ]]
