@@ -284,9 +284,6 @@ validate_job() {
         revision=$tip
     else
         validator_checkout "$tip"
-        if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
-            inventory "$work" "$tip" "$state/build/validator"
-        fi
         merge_submission "$record" "$tip"
         revision=$(git_work rev-parse HEAD)
         (cd "$work"; focused_gate preflight "$(jq -ec .focused "$record")") || die "merged candidate focused selection preflight failed"
@@ -294,6 +291,14 @@ validate_job() {
         # Direct-main campaigns use their configured shared CI gate in
         # validate(), not a separate historical Clippy inventory.
         if [[ "$direct_default" != true || ! -f "$state/issues.json" ]]; then
+            # A stale selector must fail before even compiling the baseline.
+            # Reuse the same validator worktree/build directory for both
+            # inventories, restoring the exact already-merged candidate.
+            if [[ ! -f "$state/inventory/$tip.json" ]]; then
+                validator_checkout "$tip"
+                inventory "$work" "$tip" "$state/build/validator"
+                validator_checkout "$revision"
+            fi
             inventory "$work" "$revision" "$state/build/validator"
             compare_inventory "$tip" "$revision"
         fi

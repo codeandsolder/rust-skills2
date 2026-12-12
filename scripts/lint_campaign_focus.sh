@@ -13,22 +13,24 @@ focus_schema() {
         (if has("package") then (.package|name) else true end) and
         (if has("workspace") then (.workspace|type=="boolean") else true end) and
         (if .workspace==true then .package==null else true end) and
-        ((.targets // []) | type=="array" and all(.[];
+        ((if has("targets") then .targets else [] end) | type=="array" and all(.[];
             type=="object" and only(["kind","name"]) and
-            (if .kind|IN("lib","bins","tests","examples","benches","all-targets") then .name==null
+            (if .kind|IN("lib","bins","tests","examples","benches","all-targets") then (has("name")|not)
              else (.kind|IN("bin","test","example","bench")) and (.name|name) end)
         ) and length==(unique|length)) and
         (if any(.targets[]?; has("name")) then (.package|name) else true end) and
-        ((.flags // {}) | type=="object" and only(["release","all_features","no_default_features","features","target","profile","offline","no_run","doc"]) and
+        ((if has("flags") then .flags else {} end) | type=="object" and only(["release","all_features","no_default_features","features","target","profile","offline","no_run","doc"]) and
           all(to_entries[]; if .key|IN("features") then (.value|names)
           elif .key|IN("target","profile") then (.value|name)
           else (.value|type=="boolean") end)) and
-        ((.args // [])|type=="array" and all(.[]; type=="string" and (contains("\u0000")|not))) and
+        ((if has("args") then .args else [] end)|type=="array" and all(.[]; type=="string" and (contains("\u0000")|not))) and
         (if (.flags.doc // false) then .subcommand=="test" and ((.targets // [])|length)==0 else true end) and
-        (if (.flags.no_run // false) then (.subcommand|IN("test","bench")) else true end);
+        (if (.flags.no_run // false) then (.subcommand|IN("test","bench")) else true end) and
+        (if .subcommand=="run" then (.workspace!=true and ((.targets // [])|length)<=1 and all(.targets[]?; .kind|IN("bin","example"))) else true end) and
+        (if ((.args // [])|length)>0 then (.subcommand|IN("test","bench","run","clippy")) else true end);
       if type!="object" then error("focused contract must be an object")
       elif .kind=="none" and only(["kind"]) then .
-      elif .kind=="custom" and only(["kind","command"]) and (.command|string) and .command!=":" then .
+      elif .kind=="custom" and only(["kind","command"]) and (.command|string) and (.command|test("^\\s*(:\\s*)?$")|not) then .
       elif .kind=="cargo" and only(["kind","commands"]) and
          (.commands|type=="array" and length>0 and all(.[];command)) then .
       else error("invalid focused contract") end
@@ -108,8 +110,10 @@ focused_gate() (
     case "$kind" in
         none) ;;
         custom)
-            if [[ "$mode" == run ]]; then
-                command=$(jq -er .command <<<"$contract")
+            command=$(jq -er .command <<<"$contract")
+            if [[ "$mode" == preflight ]]; then
+                bash -n -c "$command"
+            else
                 bash -euo pipefail -c "$command"
             fi
             ;;

@@ -9,13 +9,17 @@ migration_write() {
 }
 migration_preflight_source() (
     local revision=$1 focus=$2 tip=$3 status=$4 temporary
+    if [[ "$status" == failed ]]; then
+        focus_require "$focus"
+        return
+    fi
     temporary=$(mktemp -d "$workroot/.migration-source.XXXXXXXX")
     trap 'git_repo worktree remove --force "$temporary" >/dev/null 2>&1 || true; rmdir "$temporary" 2>/dev/null || true' EXIT
     git_repo worktree add --quiet --detach "$temporary" "$revision"
     cd "$temporary" || exit
     focused_gate preflight "$focus"
     clean_at "$temporary"
-    if [[ "$status" != failed ]] && ! git_repo merge-base --is-ancestor "$revision" "$tip"; then
+    if ! git_repo merge-base --is-ancestor "$revision" "$tip"; then
         # Test the current integrated tree when possible. A real Git
         # conflict remains a source conflict for the normal validator.
         git checkout --quiet --detach "$tip"
@@ -30,7 +34,7 @@ migration_preflight_source() (
     fi
 )
 migration_preflight_target() (
-    local tip=$1 provider=$2 temporary build pin
+    local tip=$1 provider=$2 temporary build pin host
     temporary=$(mktemp -d "$workroot/.migration-target.XXXXXXXX")
     build=$(mktemp -d "$state/build/migration.XXXXXXXX")
     trap 'git_repo worktree remove --force "$temporary" >/dev/null 2>&1 || true; rmdir "$temporary" 2>/dev/null || true; rm -rf -- "$build"' EXIT
@@ -40,7 +44,9 @@ migration_preflight_target() (
         # The installed Rustup toolchain resolver is authoritative, not a
         # regex over a potentially differently formatted TOML manifest.
         pin=$(unset RUSTUP_TOOLCHAIN; rustup show active-toolchain)
-        [[ "${pin%% *}" == "$nightly-"* || "${pin%% *}" == "$nightly" ]] || die "target toolchain pin disagrees: $pin"
+        host=$(rustc "+$nightly" -vV | sed -n 's/^host: //p')
+        [[ -n "$host" && "$pin" == "$nightly-$host (overridden by '$temporary/rust-toolchain.toml')" ]] ||
+            die "target toolchain pin disagrees or is masked by a Rustup override: $pin"
     else
         die "campaign migration target requires a native rust-toolchain.toml pin"
     fi
@@ -90,9 +96,14 @@ rollback_migration() {
     [[ -e "$state/migrating" && -f "$state/migration-active" ]] || die "no active paused migration to roll back"
     migration_lock
     digest=$(<"$state/migration-active")
-    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "invalid migration journal identity"
+    [[ "$digest" =~ ^[0-9a-f]{64}\.[a-zA-Z0-9]{8}$ ]] || die "invalid migration journal identity"
     journal="$state/migrations/$digest"
     [[ -f "$journal/prepared" && ! -f "$journal/committed" ]] || die "migration has already committed or journal is incomplete"
+    if [[ -f "$journal/rolled-back" ]]; then
+        rm -f -- "$state/migration-active"
+        say "migration already rolled back; campaign remains paused"
+        return
+    fi
     if ! cmp -s "$config" "$journal/old-config.json" && ! cmp -s "$config" "$journal/new-config.json"; then
         die "live configuration changed during migration"
     fi
@@ -120,7 +131,7 @@ rollback_migration() {
     say "migration rolled back; campaign remains paused; journal: $journal"
 }
 migrate_campaign() {
-    local spec=$1 plan journal digest temporary tip provider replacement record job status focus revision
+    local spec=$1 plan journal digest identity temporary tip provider replacement record job status focus revision
     local old_version old_revision coordinator coordinator_fd archive_inventory new_smoke
     [[ -e "$state/migrating" ]] || die "pause the campaign before migration"
     clean_policy
@@ -138,26 +149,27 @@ migrate_campaign() {
     # Canonicalize the complete spec for resumability across whitespace changes.
     plan=$(jq -cS . "$spec")
     digest=$(printf '%s\n%s' "$(git -C "$SKILLS" rev-parse HEAD)" "$plan" | sha256sum | cut -d' ' -f1)
-    journal="$state/migrations/$digest"
     mkdir -p "$state/migrations"
     migration_lock
-    if [[ -f "$state/migration-active" && $(<"$state/migration-active") != "$digest" ]]; then
-        die "resume the existing migration with its original specification"
-    fi
-    if [[ -f "$journal/rolling-back" && ! -f "$journal/rolled-back" ]]; then
-        die "resume interrupted rollback with migrate --rollback"
-    fi
-    if [[ -f "$journal/rolled-back" ]]; then
-        die "this specification was rolled back; prepare a revised specification"
-    fi
-    if [[ -f "$journal/committed" ]] && cmp -s "$config" "$journal/new-config.json"; then
-        rm -f -- "$state/migration-active" "$state/migrating"
-        say "migration already committed; pause released"
-        return
-    fi
-    if [[ ! -f "$journal/prepared" ]]; then
-        [[ ! -f "$state/migration-active" ]] || die "incomplete migration journal"
+    if [[ -f "$state/migration-active" ]]; then
+        identity=$(<"$state/migration-active")
+        [[ "$identity" =~ ^[0-9a-f]{64}\.[a-zA-Z0-9]{8}$ && "${identity%.*}" == "$digest" ]] ||
+            die "resume the existing migration with its original specification"
+        journal="$state/migrations/$identity"
+        [[ -f "$journal/prepared" ]] || die "incomplete migration journal"
+        if [[ -f "$journal/rolling-back" ]]; then
+            die "resume interrupted rollback with migrate --rollback"
+        fi
+        if [[ -f "$journal/committed" ]]; then
+            cmp -s "$config" "$journal/new-config.json" || die "committed migration differs from live configuration"
+            rm -f -- "$state/migration-active" "$state/migrating"
+            say "migration already committed; pause released"
+            return
+        fi
+    else
         temporary=$(mktemp -d "$state/migrations/.prepare.XXXXXXXX")
+        identity="$digest.${temporary##*.}"
+        journal="$state/migrations/$identity"
         (
             trap 'rm -rf -- "$temporary"' EXIT
             mkdir "$temporary/old-queue" "$temporary/new-queue"
@@ -209,7 +221,7 @@ migrate_campaign() {
                 die "focused replacements must refer to unresolved jobs"
             archive_inventory=false
             if [[ "$old_version" != "$nightly_version" ]] ||
-               ! git -C "$SKILLS" diff --quiet "$old_revision" "$skills_revision" -- scripts/strict_clippy.sh scripts/toolchain-pin.sh policy-wasm .github/actions/rust-strict; then
+               ! git -C "$SKILLS" diff --quiet "$old_revision" "$skills_revision" -- scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/run-wasi.sh scripts/wasmer-runtime.sh policy-wasm .github/actions/rust-strict .github/workflows/strict-rust.yml; then
                 archive_inventory=true
             fi
             jq --arg rev "$skills_revision" --arg home "$rustup_home" --arg nightly "$nightly" \
@@ -223,13 +235,11 @@ migrate_campaign() {
             mv -- "$temporary" "$journal"
         )
     fi
-    # A prepared journal is immutable. A crash before creating the active
-    # pointer is also resumable. Refuse to apply it over an unrelated config.
+    # New attempts get a distinct journal even for an identical specification.
+    # An interruption before the active pointer leaves only an inert archive.
     if [[ ! -f "$state/migration-active" ]]; then
         cmp -s "$config" "$journal/old-config.json" || die "prepared migration no longer matches live config"
-        # No live mutation has happened yet; the target and selections are
-        # rechecked before applying the immutable prepared records.
-        printf '%s\n' "$digest" >"$state/migration-active.tmp"
+        printf '%s\n' "$identity" >"$state/migration-active.tmp"
         mv -- "$state/migration-active.tmp" "$state/migration-active"
     fi
     [[ "$(git -C "$SKILLS" rev-parse HEAD)" == "$(jq -er .skills_revision "$journal/new-config.json")" ]] ||

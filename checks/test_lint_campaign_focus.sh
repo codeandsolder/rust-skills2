@@ -54,6 +54,10 @@ missing=$(jq '.[0].targets[0].name="nonexistent"' <<<"$selection")
 ambiguous=$(jq 'del(.[0].package)' <<<"$selection")
 if run publish one --cargo "$missing"; then echo "missing target accepted" >&2; exit 1; fi
 if run publish one --cargo "$ambiguous"; then echo "ambiguous package accepted" >&2; exit 1; fi
+for bad in "$(jq '.[0].flags=false' <<<"$selection")" "$(jq '.[0].targets=null' <<<"$selection")" "$(jq '.[0].subcommand="run"' <<<"$selection")"; do
+    if run publish one --cargo "$bad"; then echo "invalid typed invocation accepted" >&2; exit 1; fi
+done
+if run publish one --custom 'if true'; then echo "invalid custom syntax accepted" >&2; exit 1; fi
 [[ ! -e "$state/sequence" && -d "$tmp/worktrees/one" ]]
 run publish one --cargo "$selection"
 run drain
@@ -66,7 +70,7 @@ run publish two --cargo "$selection"
 run drain
 [[ $(jq -er .status "$state/queue/000000002.json") == failed ]]
 [[ $(wc -l <"$tmp/smoke.log") == 1 ]]
-grep -q 'focused target missing' "$state/logs/queue-000000002.log"
+[[ $(<"$state/logs/queue-000000002.log") == *'focused target missing'* ]]
 # A genuinely custom check still receives the exact successful native receipt.
 claim_edit three 3 third
 # shellcheck disable=SC2016 # evaluates inside the merged candidate
@@ -111,6 +115,11 @@ cmp "$state/config.json" "$tmp/old-config.json"
 cmp "$pending" "$tmp/old-pending.json"
 [[ -f "$state/inventory/old.json" && ! -e "$state/migration-active" ]]
 jq --argjson commands "$lib" '.focused["000000004"]={kind:"cargo",commands:$commands}' "$tmp/spec.json" >"$tmp/good.json"
+(cd "$repo"; git pull -q --ff-only origin main; printf '[toolchain]\nchannel = "nightly"\n' >rust-toolchain.toml; git commit -qam 'Use a moving compiler alias'; git push -q origin main)
+if run migrate "$tmp/good.json" >"$tmp/pin.log" 2>&1; then echo "wrong repository pin accepted" >&2; exit 1; fi
+[[ $(<"$tmp/pin.log") == *'target toolchain pin disagrees'* ]]
+cmp "$pending" "$tmp/old-pending.json"
+(cd "$repo"; git revert --no-edit HEAD >/dev/null; git push -q origin main)
 run migrate "$tmp/good.json"
 journal=$(find "$state/migrations" -name committed -printf '%h\n')
 [[ -f "$journal/inventory/old.json" && ! -e "$state/inventory/old.json" ]]
@@ -139,3 +148,20 @@ cmp "$state/config.json" "$rollback/old-config.json"
 cmp "$pending" "$rollback/old-queue/000000004.json"
 diff <(jq -S . "$failed") <(jq -S . "$tmp/failed-before.json")
 printf 'Campaign migration, recovery and rollback integration passed.\n'
+# Reapplying an identical specification after rollback creates a new
+# transaction, rather than treating a historical journal as authorization.
+run migrate "$tmp/rollback.json"
+[[ ! -e "$state/migrating" ]]
+[[ -f "$rollback/rolled-back" ]]
+[[ $(find "$state/migrations" -name committed | wc -l) == 2 ]]
+# Newly queued work must be checked when the same spec is used again.
+b_selection=$(jq '.[0].package="b"' <<<"$selection")
+run publish five --cargo "$b_selection"
+(cd "$repo"; git pull -q --ff-only origin main; git rm -q b/tests/shared.rs; git commit -qm 'Remove later queued target'; git push -q origin main)
+touch "$state/migrating"
+cp "$state/queue/000000005.json" "$tmp/fifth-before.json"
+if run migrate "$tmp/rollback.json" >"$tmp/replay.log" 2>&1; then echo "replayed spec skipped new queue preflight" >&2; exit 1; fi
+[[ $(<"$tmp/replay.log") == *'focused target missing'* ]]
+cmp "$state/queue/000000005.json" "$tmp/fifth-before.json"
+[[ -e "$state/migrating" && ! -e "$state/migration-active" ]]
+printf 'Repeated migration and exact compiler pin integration passed.\n'

@@ -321,9 +321,6 @@ validate() {
         # actual comparison baseline and target branch.
         local provider
         provider=$(jq -r '.smoke_provider // ""' "$config")
-        if [[ -n "$provider" ]]; then
-            bash "$SKILLS/scripts/lint_campaign_ci.sh" "$baseline" "$target" "$SKILLS" "$provider" "$context" --preflight || exit
-        fi
         printf 'Shared smoke command: %s\n' "$smoke"
         started=$SECONDS
         bash -euo pipefail -c "$smoke" campaign-ci "$baseline" "$target" "$context" || exit
