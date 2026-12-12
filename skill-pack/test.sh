@@ -33,17 +33,24 @@ cmp "$output/test-skill.zip" "$output/test-skill.skill"
 cp -R "$output" "$scratch/expected"
 pack "$output"
 diff -r "$scratch/expected" "$output"
-# Inspect the actual archive using the host's independent archive reader.
-# Apple's Info-ZIP build cannot faithfully display arbitrary UTF-8 names.
-# The system libarchive tar supports ZIP and preserves those names.
-if [[ $(uname -s) == Darwin ]]; then
-    LC_ALL=en_US.UTF-8 tar -tf "$output/test-skill.zip" | LC_ALL=C sort > "$scratch/entries"
-    LC_ALL=en_US.UTF-8 tar -xOf "$output/test-skill.zip" test-skill/rules/ordinary.md | cmp - "$root/rules/ordinary.md"
-else
-    unzip -Z1 "$output/test-skill.zip" | LC_ALL=C sort > "$scratch/entries"
-    unzip -p "$output/test-skill.zip" test-skill/rules/ordinary.md | cmp - "$root/rules/ordinary.md"
-fi
-printf '%s\n' test-skill/LICENSE test-skill/SKILL.md test-skill/rules/nested/🦀.md test-skill/rules/ordinary.md | LC_ALL=C sort | diff - "$scratch/entries"
+# Independently extract the actual ZIP and compare the complete input tree.
+# Native ZIP readers can encode their textual listings differently; compare
+# filesystem names and bytes instead of locale-dependent display strings.
+mkdir -p "$scratch/extracted" "$scratch/expected-contents/test-skill"
+cp -- "$root/SKILL.md" "$root/LICENSE" "$scratch/expected-contents/test-skill/"
+cp -R -- "$root/rules" "$scratch/expected-contents/test-skill/rules"
+case "$(uname -s)" in
+    Darwin)
+        LC_ALL=en_US.UTF-8 tar -xf "$output/test-skill.zip" -C "$scratch/extracted"
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        # The Windows system tar is libarchive; Git Bash may have GNU tar.
+        MSYS2_ARG_CONV_EXCL='*' "$(cygpath -S)/tar.exe" -xf \
+            "$(cygpath -aw "$output/test-skill.zip")" -C "$(cygpath -aw "$scratch/extracted")"
+        ;;
+    *) unzip -q "$output/test-skill.zip" -d "$scratch/extracted" ;;
+esac
+diff -r "$scratch/expected-contents" "$scratch/extracted"
 printf 'invalid header\n' > "$root/SKILL.md"
 reject "$output"
 diff -r "$scratch/expected" "$output"
