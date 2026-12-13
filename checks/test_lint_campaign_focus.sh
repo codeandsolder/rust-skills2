@@ -38,7 +38,7 @@ here=$(dirname -- "$0")
 printf '%s\n' "$(git rev-parse HEAD)" >>"$here/smoke.log"
 jq -cn --arg base "$1" --arg head "$(git rev-parse HEAD)" --arg branch "$2" \
     --arg compiler "$RUSTUP_TOOLCHAIN" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" \
-    '{base:$base,head:$head,branch:$branch,compiler:$compiler,rustflags:"-C target-cpu=x86-64-v2",target_dir:$target,build_dir:$build}' >"$3"
+    '{base:$base,head:$head,branch:$branch,compiler:$compiler,rustflags_env:{"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS":"-C target-cpu=x86-64-v2"},target_dir:$target,build_dir:$build}' >"$3"
 GATE
 (cd "$repo"; bash "$tool" init-issues "$state" main "$tmp/worktrees" "$tmp/issues.json" \
     "bash '$tmp/shared.sh' \"\$1\" \"\$2\" \"\$3\"")
@@ -74,7 +74,7 @@ run drain
 # A genuinely custom check still receives the exact successful native receipt.
 claim_edit three 3 third
 # shellcheck disable=SC2016 # evaluates inside the merged candidate
-run publish three --custom '[[ "$RUSTFLAGS" == "-C target-cpu=x86-64-v2" ]] && [[ $(<third.md) == updated ]]'
+run publish three --custom '[[ ! -v RUSTFLAGS && "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS" == "-C target-cpu=x86-64-v2" ]] && [[ $(<third.md) == updated ]]'
 run drain
 [[ $(jq -er .status "$state/queue/000000003.json") == published ]]
 [[ $(wc -l <"$tmp/smoke.log") == 2 ]]
