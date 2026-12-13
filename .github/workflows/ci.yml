@@ -800,6 +800,9 @@ jobs:
           cargo-args: "--locked --package strict-ci-pass --all-targets"
 
 
+      - name: Replay exact target-specific compiler flags
+        run: bash scripts/lint_campaign_rustflags.test.sh
+
       - name: Temporary lint campaign concurrency and gate self-test
         run: bash checks/test_lint_campaign.sh "${{ needs.compiler.outputs.channel }}"
 
