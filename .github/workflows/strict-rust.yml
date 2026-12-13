@@ -19,7 +19,7 @@ on:
         type: string
         default: "."
       cargo-args:
-        description: Space-separated Cargo selector arguments (package/features/target/target-kind/lock behavior).
+        description: Space-separated Cargo selector arguments (package/features/target/target-kind/profile/lock behavior).
         required: false
         type: string
         default: "--locked --workspace --all-targets"

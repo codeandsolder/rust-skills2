@@ -83,10 +83,37 @@ esac
 # cargo-args is deliberately a selector surface, not an arbitrary Cargo CLI.
 # Fail closed so current or future options cannot mutate the checkout, exit
 # successfully without checking, inject rustc flags, or override Cargo policy.
+# A named build profile is separate from source/dependency selection. Bind it
+# into the preflight plan and pass it only to the actual compiler invocation.
+PROFILE=dev
+profile_selected=false
+selectors=()
 for ((i = 0; i < ${#CARGO_ARGS[@]}; i++)); do
     arg="${CARGO_ARGS[$i]}"
     case "$arg" in
+        --profile|--profile=*)
+            if [[ "$profile_selected" == true ]]; then
+                echo "rust-skills2: cargo profile specified more than once" >&2
+                exit 2
+            fi
+            if [[ "$arg" == --profile ]]; then
+                if ((i + 1 >= ${#CARGO_ARGS[@]})); then
+                    echo "rust-skills2: --profile requires a name" >&2
+                    exit 2
+                fi
+                ((i += 1))
+                PROFILE="${CARGO_ARGS[$i]}"
+            else
+                PROFILE="${arg#*=}"
+            fi
+            if [[ ! "$PROFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]]; then
+                echo "rust-skills2: invalid Cargo profile name: $PROFILE" >&2
+                exit 2
+            fi
+            profile_selected=true
+            ;;
         --locked|--frozen|--offline|--workspace|--all-targets|--all-features|--no-default-features|--lib|--bins|--examples|--tests|--benches|--keep-going|--no-deps)
+            selectors+=("$arg")
             ;;
         -p|--package|--exclude|-F|--features|--target|--bin|--example|--test|--bench)
             if ((i + 1 >= ${#CARGO_ARGS[@]})); then
@@ -99,6 +126,7 @@ for ((i = 0; i < ${#CARGO_ARGS[@]}; i++)); do
                 echo "rust-skills2: invalid value for cargo-args option $arg: $value" >&2
                 exit 2
             fi
+            selectors+=("$arg" "$value")
             ;;
         --package=*|--exclude=*|--features=*|--target=*|--bin=*|--example=*|--test=*|--bench=*)
             value="${arg#*=}"
@@ -106,14 +134,16 @@ for ((i = 0; i < ${#CARGO_ARGS[@]}; i++)); do
                 echo "rust-skills2: cargo-args option requires a non-empty value: $arg" >&2
                 exit 2
             fi
+            selectors+=("$arg")
             ;;
         *)
             echo "rust-skills2: unsupported cargo-args option: $arg" >&2
-            echo "rust-skills2: cargo-args may select workspace/package/features/target/target-kind and lock/offline behavior only" >&2
+            echo "rust-skills2: cargo-args may select workspace/package/features/target/target-kind, build profile and lock/offline behavior only" >&2
             exit 2
             ;;
     esac
 done
+CARGO_ARGS=("${selectors[@]}")
 
 has_cargo_arg() {
     local needle=$1
@@ -184,7 +214,7 @@ if [[ "$PHASE" != compile ]]; then
         # Publish only after every mandatory source/license check has succeeded.
         (
             umask 077
-            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "$TEST_POLICY" "$VISIBILITY_POLICY" > "$PLAN"
+            printf '%s\n' "$TOOLCHAIN" "$PWD" "$ALLOW_TEST_PANICS" "${CARGO_ARGS[*]}" "$PROFILE" "$TEST_POLICY" "$VISIBILITY_POLICY" > "$PLAN"
         )
         exit 0
     fi
@@ -194,8 +224,9 @@ else
         IFS= read -r plan_directory
         IFS= read -r plan_panics
         IFS= read -r plan_selectors
+        IFS= read -r plan_profile
         if [[ "$plan_toolchain" != "$TOOLCHAIN" || "$plan_directory" != "$PWD" ||
-            "$plan_panics" != "$ALLOW_TEST_PANICS" || "$plan_selectors" != "${CARGO_ARGS[*]}" ]]; then
+            "$plan_panics" != "$ALLOW_TEST_PANICS" || "$plan_selectors" != "${CARGO_ARGS[*]}" || "$plan_profile" != "$PROFILE" ]]; then
             echo "rust-skills2: strict plan does not match the compilation scope" >&2
             exit 2
         fi
@@ -315,7 +346,7 @@ esac
 
 run_clippy() {
     printf 'rust-skills2: cargo +%s clippy' "$TOOLCHAIN"
-    printf ' %q' "${CARGO_ARGS[@]}"
+    printf ' %q' --profile "$PROFILE" "${CARGO_ARGS[@]}"
     printf ' --'
     printf ' %q' "${LINT_ARGS[@]}"
     printf '\n'
@@ -330,9 +361,9 @@ run_clippy() {
             esac
         done
         if ! has_cargo_arg --keep-going; then selectors+=(--keep-going); fi
-        cargo "+$TOOLCHAIN" clippy "${selectors[@]}" --message-format=json -- "${diagnostics[@]}" -Dclippy::suspicious_operation_groupings >&3
+        cargo "+$TOOLCHAIN" clippy --profile "$PROFILE" "${selectors[@]}" --message-format=json -- "${diagnostics[@]}" -Dclippy::suspicious_operation_groupings >&3
     else
-        cargo "+$TOOLCHAIN" clippy "${CARGO_ARGS[@]}" -- "${LINT_ARGS[@]}"
+        cargo "+$TOOLCHAIN" clippy --profile "$PROFILE" "${CARGO_ARGS[@]}" -- "${LINT_ARGS[@]}"
     fi
 }
 

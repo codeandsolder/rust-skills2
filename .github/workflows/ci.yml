@@ -62,6 +62,7 @@ jobs:
         run: |
           bash checks/ci-wiring.test.sh
           bash checks/materialize-clippy-policy.test.sh
+          bash checks/strict-profile.test.sh "${{ needs.compiler.outputs.channel }}"
       # The exact same command contributors run locally.
       - name: Run checks
         env:
