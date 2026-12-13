@@ -7,7 +7,7 @@ inputs:
     required: false
     default: "."
   cargo-args:
-    description: Space-separated Cargo selector arguments (package/features/target/target-kind/lock behavior).
+    description: Space-separated Cargo selector arguments (package/features/target/target-kind/profile/lock behavior).
     required: false
     default: "--locked --workspace --all-targets"
   allow-test-panics:
