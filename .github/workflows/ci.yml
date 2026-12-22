@@ -61,6 +61,7 @@ jobs:
       - name: Verify mandatory dependency scan wiring
         run: |
           bash checks/ci-wiring.test.sh
+          bash checks/policy-promotion.test.sh
           bash checks/materialize-clippy-policy.test.sh
           bash checks/strict-profile.test.sh "${{ needs.compiler.outputs.channel }}"
       # The exact same command contributors run locally.
@@ -831,11 +832,12 @@ jobs:
           [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]] || exit 0
           if git show-ref --verify --quiet refs/remotes/origin/ci-policy; then
             git merge-base --is-ancestor origin/ci-policy "$GITHUB_SHA"
-            # Shared CI SHA-only changes are not policy changes. This breaks
-            # reciprocal update churn without freezing real policy revisions.
-            if git diff --quiet -I '^[[:space:]]*uses:[[:space:]]*codeandsolder/ci-workflows/[^@]+@[a-f0-9]{40}[[:space:]]+# (main|ci-release)[[:space:]]*$' origin/ci-policy "$GITHUB_SHA" -- .github/actions .github/workflows/strict-rust.yml scripts policy-wasm rules SKILL.md rust-toolchain.toml; then
-              exit 0
-            fi
+            decision=$(bash checks/policy-promotion.sh origin/ci-policy "$GITHUB_SHA")
+            case "$decision" in
+              unchanged) exit 0 ;;
+              promote) ;;
+              *) echo "Missing or invalid policy promotion decision" >&2; exit 2 ;;
+            esac
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/ci-policy" -f sha="$GITHUB_SHA" -F force=false >/dev/null
           else
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/ci-policy -f sha="$GITHUB_SHA" >/dev/null
