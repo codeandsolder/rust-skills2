@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "toolchain": "nightly-2026-12-03",
+  "toolchain": "nightly-2026-12-24",
   "cases": {
     "strict-ci-attribute-reasons": {
       "status": 0,
