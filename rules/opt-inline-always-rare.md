@@ -126,6 +126,10 @@ For an inline change, compare:
 
 An annotation that helps one microbenchmark but bloats many cold call sites can still lose overall.
 
+## Rust 1.101 Per-Function Optimization
+
+When the goal is size, speed or debugging rather than call-site expansion, evaluate `#[optimize(size)]`, `#[optimize(speed)]` or `#[optimize(none)]`. These affect optimized builds only and do not guarantee a particular transformation. Rust 1.101 also permits `#[inline(always)]` with `#[target_feature]`; that does not remove the need for verified CPU capability before entering a feature-specific kernel. Async fn inline attributes now apply to the generated poll method.
+
 ## See Also
 
 - [opt-inline-small](./opt-inline-small.md) - Ordinary cross-crate inline hints

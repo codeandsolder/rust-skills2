@@ -6,7 +6,7 @@ description: >
   error handling, async patterns, concurrency, unsafe code, API design, memory
   optimization, performance, numeric safety, conversions, serde, pattern
   matching, macros, closures, observability, testing, and common anti-patterns.
-  Modernized for Rust 1.100 (2024 edition).
+  Modernized for Rust 1.101 (2024 edition).
 license: MIT
 metadata:
   author: leonardomso
@@ -18,14 +18,16 @@ metadata:
     - The Rustonomicon
     - ripgrep, tokio, serde, polars, axum, cargo codebases
     - This Week in Rust 2024-2026
-    - blog.rust-lang.org release posts 1.85-1.100
+    - blog.rust-lang.org release posts 1.85-1.101
 ---
 
 # Rust Best Practices
 
-Comprehensive guide for writing high-quality, idiomatic, and highly optimized Rust code. Contains 353 rules across 26 categories, prioritized by impact to guide LLMs in code generation and refactoring. Current for Rust 1.100 (2024 edition).
+Comprehensive guide for writing high-quality, idiomatic, and highly optimized Rust code. Contains 353 rules across 26 categories, prioritized by impact to guide LLMs in code generation and refactoring. Current for Rust 1.101 (2024 edition).
 
 ## How to Use
+
+For current stable releases, read [Rust 1.101 migration and API guidance](references/stable-rust-1.101.md). For maintained nightly projects, consult [nightly feature guidance](rules/proj-nightly-features.md) and use the exact fleet-approved pin, not the floating nightly channel.
 
 Choose relevant prefixes by task. Follow their links in the priority table to read only the category summaries you need. Open the linked rule files before applying advice because summaries omit conditions and tradeoffs.
 

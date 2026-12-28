@@ -133,7 +133,7 @@ Avoid embedding timestamps, random IDs, current working-tree state, or other vol
 
 ## Output Discipline
 
-Cargo provides `OUT_DIR` for build-script outputs. Do not assume it starts empty; its contents can persist across rebuilds. If your generator needs a clean subdirectory, manage that subdirectory explicitly.
+Cargo provides `OUT_DIR` for build-script outputs. Rust 1.101 Cargo no longer leaks it into `cargo run`; do not rely on that accidental runtime environment. Embed compile-time-generated data with `include!` or `include_bytes!` as appropriate, or pass runtime paths explicitly. Do not assume it starts empty; its contents can persist across rebuilds. If your generator needs a clean subdirectory, manage that subdirectory explicitly.
 
 Do not write generated artifacts into `src/` during normal compilation. If generated source is intended to be committed, generate/update it in an explicit developer task and let `build.rs` consume the committed result instead of mutating it.
 

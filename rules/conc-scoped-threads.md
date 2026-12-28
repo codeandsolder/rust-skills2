@@ -66,6 +66,35 @@ fn parallel_fill(left: &mut [u8], right: &mut [u8]) {
 - You need explicit thread control (pinning, priority) that rayon doesn't expose
 - Parallelizing a fixed number of distinct sub-tasks (not a homogeneous collection)
 
+## Share Only the Sync View (Rust 1.101+)
+
+When unique access to a non-Sync field is sufficient, wrap it in `SyncView<T>` instead of locking every access. Sharing the surrounding struct does not expose a shared reference to a non-Sync inner field. It does not relax Send requirements or provide shared mutation.
+
+<!-- rust-check: run -->
+```rust
+use std::{cell::Cell, sync::SyncView, thread};
+
+struct Counter {
+    label: &'static str,
+    count: SyncView<Cell<u32>>,
+}
+
+fn main() {
+    let mut counter = Counter {
+        label: "requests",
+        count: SyncView::new(Cell::new(0)),
+    };
+    thread::scope(|scope| {
+        let shared = &counter;
+        scope.spawn(move || assert_eq!(shared.label, "requests"));
+    });
+    counter.count.as_mut().set(1);
+    assert_eq!(counter.count.as_mut().get(), 1);
+}
+```
+
+If other threads need to access or change the counter while shared, use a suitable atomic, lock or channel instead.
+
 ## See Also
 
 - [own-arc-shared](own-arc-shared.md) - use `Arc<T>` when data genuinely outlives the parallel task

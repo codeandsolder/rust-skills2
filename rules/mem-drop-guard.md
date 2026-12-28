@@ -41,6 +41,7 @@ fn main() {
 - Drop closures are not guaranteed to run when the process aborts, exits abruptly, or memory is intentionally leaked. A caller-forgettable guard cannot be the sole reason memory safety holds.
 - Cleanup must remain correct if unwinding occurs while the partially mutated value is live; avoid panic-prone cleanup where possible.
 - For async code, dropping a future may run the guard synchronously; do not put blocking I/O inside its closure. Make cancellation and external side effects explicit.
+- Bind a guard to an actual local variable for the intended lifetime. Rust 1.101's `let_underscore_drop_guard` lint catches `let _ = guard;` and `_ = guard;` forms that discard cleanup guards immediately.
 - `dismiss` means **commit**; use it only after all fallible work has completed.
 
 ## See Also

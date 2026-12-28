@@ -2,10 +2,10 @@
 
 ![rules](https://img.shields.io/badge/rules-353-blue)
 ![categories](https://img.shields.io/badge/categories-26-blue)
-![Rust](https://img.shields.io/badge/Rust-1.100%20%2F%202024%20edition-orange)
+![Rust](https://img.shields.io/badge/Rust-1.101%20%2F%202024%20edition-orange)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
-353 Rust rules your AI coding agent can use to write better code. Current for Rust 1.100 (2024 edition).
+353 Rust rules your AI coding agent can use to write better code. Current for Rust 1.101 (2024 edition).
 
 Works with Claude Code, Cursor, Windsurf, Copilot, Codex, Aider, Zed, Amp, Cline, and pretty much any other agent that supports skills.
 
@@ -38,7 +38,7 @@ and stale lint expectations. Checked-in generated Rust can opt into an exact-fil
 lint boundary via package metadata; the generated file still runs through strict
 Clippy. See [docs/strict-ci.md](./docs/strict-ci.md) for the policy and
 customization points.
-\nFor parallel implementation or lint-debt work, see [campaign coordination](./docs/lint-campaign.md).
+For parallel implementation or lint-debt work, see [campaign coordination](./docs/lint-campaign.md).
 
 The reusable gate also publishes a **mandatory dependency-consolidation check** and advisory RustSec and unused-dependency reports using the shared `cargo-deny`, `cargo-machete` and checksum-pinned prebuilt `cargo-anoint` scanners, without a second compilation pass. Set `dependency-quality: false` on redundant target-matrix legs to avoid duplicate scanning.
 
@@ -52,7 +52,7 @@ This is a Rust dependency check, not a native binary, vendored-source, or
 non-Rust license certification. It does not police the root project's own license.
 
 
-Migrating a codebase? Start with [Rust 1.99 → 1.100](./docs/migration-rust-1.99-to-1.100.md) for the current stable upgrade, or the historical [Rust 1.88 → 1.99 guide](./docs/migration-rust-1.88-to-1.99.md).
+Migrating a codebase? Start with [Rust 1.100 → 1.101](./references/stable-rust-1.101.md) for the current stable upgrade. Earlier guides: [1.99 → 1.100](./docs/migration-rust-1.99-to-1.100.md) and [1.88 → 1.99](./docs/migration-rust-1.88-to-1.99.md).
 
 For nightly development, see the [nightly feature guide](./rules/proj-nightly-features.md) and [current lint review](./docs/nightly-lint-review.md).
 
@@ -103,34 +103,7 @@ fn first_word(s: &str) -> Option<&str> {
 
 353 rules split into 26 categories:
 
-| Category | Rules | What it covers |
-|----------|-------|----------------|
-| **Ownership & Borrowing** | 16 | When to borrow vs clone, Arc/Rc, lifetimes, `Cell::update`, `core::range::Range` Copy, Edition 2024 RPIT capture, `LazyLock`/`LazyCell` (1.80+) |
-| **Error Handling** | 17 | thiserror 2.0 for libs (with `no_std`), anyhow for apps, `core::error::Error`, `#[diagnostic::do_not_recommend]`, `#[expect]` over `#[allow]` |
-| **Memory** | 22 | SmallVec, arenas, avoiding allocations, `mem::take`, drop order, `Arc<str>`, `EcoString`, `SlotMap`, `Box::new_uninit` |
-| **Unsafe Code** | 8 | `SAFETY:` comments, Miri, `MaybeUninit`, 2024-edition `unsafe extern` blocks, Rust 1.99 C-variadic definitions and raw layout queries, `#[unsafe(no_mangle)]`, strict provenance APIs (`ptr.addr()`, `ptr.map_addr()`, `&raw const`/`&raw mut`) |
-| **API Design** | 20 | Builder pattern (`bon`), newtypes (`nutype`), sealed traits, `FromIterator`, `#[diagnostic::do_not_recommend]` |
-| **Async** | 21 | Tokio patterns, channels, async fn in traits, cancel safety, `RuntimeMetrics`, `JoinSet` + `CancellationToken` |
-| **Concurrency** | 4 | rayon, scoped threads, atomic ordering, thread-locals |
-| **Optimization** | 14 | LTO, inlining, PGO, SIMD, `core::hint::cold_path()` (1.95), `select_unpredictable` (1.88) |
-| **Numeric & Arithmetic** | 5 | Overflow handling, `as` vs `TryFrom`, float compare, `NonZero` |
-| **Type Safety** | 17 | Newtypes, parse don't validate, `Deref`, `Display`/`Debug`, `derive_more`, `nutype`, `NonZero<uN>`, `#[repr(transparent)]` |
-| **Trait & Generics Design** | 7 | dyn vs generic, associated types, blanket impls, object safety, orphan rule, trait object upcasting (1.86+) |
-| **Conversions** | 3 | `TryFrom`, `FromStr`, `AsMut` |
-| **Const & Compile-Time** | 4 | `const fn`, const vs static, const generics, `const {}` blocks |
-| **Serde** | 8 | rename_all, default, flatten, enum tagging, validate-on-deserialize |
-| **Pattern Matching** | 5 | `let-else`, `matches!`, if-let chains, exhaustive matches |
-| **Macros** | 8 | `macro_rules!` hygiene, fragment specifiers, proc-macros with syn/quote |
-| **Closures** | 6 | Fn/FnMut/FnOnce bounds, returning `impl Fn`, move & disjoint capture, async closures `async || {}` (1.85+) |
-| **Collections** | 4 | HashMap/BTreeMap/IndexMap, Vec/VecDeque, sets, `BinaryHeap` |
-| **Naming** | 18 | Following Rust API Guidelines, C-FEATURE, C-WORD-ORDER (verb-object) |
-| **Testing** | 21 | Proptest, mockall, criterion, loom, snapshot tests, `assert_matches!` (1.96), `cargo-nextest`, `cargo-llvm-cov`, `rstest`, `insta`, `cargo-fuzz` |
-| **Docs** | 16 | Doc examples, intra-doc links, README/crate-doc unification, `#[doc(cfg)]`, `#[doc(hidden)]`, `#[doc = include_str!]`, Edition 2024 doctests |
-| **Observability** | 7 | tracing over log, spans, structured fields, redacting secrets |
-| **Performance** | 18 | Iterators, entry API, faster hashers, I/O buffering, `<[T]>::array_windows`, `extract_if` (1.87), `Atomic*::update` (1.95), branch hint APIs |
-| **Project Structure** | 17 | Workspaces, module layout, features, MSRV, `[lints]` table, `[workspace.package]`, `cargo publish --workspace` (1.90+) |
-| **Linting** | 18 | Clippy config, CI setup, `unexpected_cfgs`, `[lints]` table, Edition 2024 lints, Dylint, uplifted lints and compatibility checks (1.86-1.100) |
-| **Anti-patterns** | 20 | Common mistakes, `Arc<Mutex<T>>` overuse, async `Drop` blocking, `block_on` in async, `Deref` overuse, `unsafe impl Send/Sync` shortcuts |
+The [category index](./SKILL.md#rule-categories-by-priority) contains the authoritative category counts and links to the detailed summaries.
 
 Each rule has:
 - Why it matters
@@ -150,125 +123,21 @@ The design is built for low token cost and easy auditing:
 
 ## Manual install
 
-If `add-skill` doesn't work for your setup, here's how to install manually:
+Clone the entire skill, not only `SKILL.md`: its relative links require `references/` and `rules/` to be installed alongside it.
 
-<details>
-<summary><b>Claude Code</b></summary>
-
-Global (applies to all projects):
 ```bash
+# Codex (project-local)
+git clone https://github.com/codeandsolder/rust-skills2.git .codex/skills/rust-skills
+
+# Claude Code (global; choose this instead for Claude)
 git clone https://github.com/codeandsolder/rust-skills2.git ~/.claude/skills/rust-skills
 ```
 
-Or just for one project:
-```bash
-git clone https://github.com/codeandsolder/rust-skills2.git .claude/skills/rust-skills
-```
-</details>
-
-<details>
-<summary><b>OpenCode</b></summary>
-
-```bash
-git clone https://github.com/codeandsolder/rust-skills2.git .opencode/skills/rust-skills
-```
-</details>
-
-<details>
-<summary><b>Cursor</b></summary>
-
-```bash
-git clone https://github.com/codeandsolder/rust-skills2.git .cursor/skills/rust-skills
-```
-
-Or just grab the skill file:
-```bash
-curl -o .cursorrules https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>Windsurf</b></summary>
-
-```bash
-mkdir -p .windsurf/rules
-curl -o .windsurf/rules/rust-skills.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>OpenAI Codex</b></summary>
-
-```bash
-git clone https://github.com/codeandsolder/rust-skills2.git .codex/skills/rust-skills
-```
-
-Or use the AGENTS.md standard:
-```bash
-curl -o AGENTS.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>GitHub Copilot</b></summary>
-
-```bash
-mkdir -p .github
-curl -o .github/copilot-instructions.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>Aider</b></summary>
-
-Add to `.aider.conf.yml`:
-```yaml
-read: path/to/rust-skills/SKILL.md
-```
-
-Or pass it directly:
-```bash
-aider --read path/to/rust-skills/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>Zed</b></summary>
-
-```bash
-curl -o AGENTS.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>Amp</b></summary>
-
-```bash
-git clone https://github.com/codeandsolder/rust-skills2.git .agents/skills/rust-skills
-```
-</details>
-
-<details>
-<summary><b>Cline / Roo Code</b></summary>
-
-```bash
-mkdir -p .clinerules
-curl -o .clinerules/rust-skills.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
-
-<details>
-<summary><b>Other agents (AGENTS.md)</b></summary>
-
-If your agent supports the [AGENTS.md](https://agents.md) standard:
-```bash
-curl -o AGENTS.md https://raw.githubusercontent.com/codeandsolder/rust-skills2/main/SKILL.md
-```
-</details>
+For other agents, clone it into their skill/rule directory, or point the project's agent instructions at the cloned `SKILL.md`. Keep the full directory structure. Do not copy the entrypoint alone or replace unrelated project instructions.
 
 ## All rules
 
-See [SKILL.md](./SKILL.md) for the full list with links to each rule file.
+See [SKILL.md](./SKILL.md) for the category index, then open the linked category summaries and individual rules.
 
 ## Sources & attribution
 

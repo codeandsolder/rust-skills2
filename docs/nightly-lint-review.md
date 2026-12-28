@@ -1,4 +1,6 @@
-# Nightly lint review — 2026-11-22
+# Nightly lint review — 2026-11-22 baseline
+
+**2026-12-28 update:** stable Rust 1.101 now includes the `let_underscore_drop_guard` diagnostic, new ABI and cfg-expression checks, and compatibility warnings for unstable intrinsic imports, `#[no_link]`, and unsafe panic handlers. See the [1.101 release notes](https://doc.rust-lang.org/releases.html#version-11010-2026-12-24). The below measured inventory is historical, not a claim that the December nightly has no additional lints. Review the exact promoted compiler's `rustc -W help` and `clippy-driver -W help` inventories before changing strict-policy membership.
 
 Compared installed rustc/Clippy 1.100.0 (0ef1bc3860, 2026-11-09) with
 1.102.0-nightly (bdf712ee87, 2026-11-21) on x86_64 Linux. This is a toolchain
