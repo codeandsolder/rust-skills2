@@ -128,7 +128,7 @@ clean_at() {
 clean_policy() {
     local status
     status=$(git -C "$SKILLS" status --porcelain --untracked-files=all -- \
-        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/lint_campaign_focus.sh scripts/lint_campaign_migration.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/run-wasi.sh scripts/wasmer-runtime.sh \
+        scripts/lint_campaign.sh scripts/lint_campaign_ci.sh .github/workflows/strict-rust.yml scripts/lint_campaign_queue.sh scripts/lint_campaign_plan.jq scripts/lint_campaign_issues.sh scripts/lint_campaign_leases.sh scripts/lint_campaign_hardware.sh scripts/lint_campaign_lifecycle.sh scripts/lint_campaign_gc.sh scripts/lint_campaign_focus.sh scripts/lint_campaign_migration.sh scripts/lint_campaign_rustflags.sh scripts/strict_clippy.sh scripts/toolchain-pin.sh scripts/run-wasi.sh scripts/wasmer-runtime.sh \
         policy-wasm .github/actions/rust-strict) || die "cannot inspect policy checkout"
     [[ -z "$status" ]] || die "campaign tool or policy files have uncommitted edits"
 }
@@ -331,11 +331,12 @@ validate() {
                 --arg compiler "$nightly" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" '
                 .base==$base and .head==$head and .branch==$branch and
                 .compiler==$compiler and .target_dir==$target and .build_dir==$build and
-                (.rustflags|type)=="string"
+                (.rustflags_env|type)=="object"
             ' "$context" >/dev/null || die "native build receipt does not match validation transaction"
-            RUSTFLAGS=$(jq -er .rustflags "$context") || exit
-            export RUSTFLAGS
-            printf 'Focused native compiler flags: %s\n' "$RUSTFLAGS"
+            # Replay the exact Cargo flag sources, including per-target configuration.
+            # Global RUSTFLAGS would override all target-specific flags.
+            apply_native_rustflags_receipt "$context" || die "invalid native compiler flag environment"
+            printf 'Focused native compiler flag environment: %s\n' "$(jq -c .rustflags_env "$context")"
         fi
         local command oracle job
         started=$SECONDS
@@ -399,6 +400,8 @@ source "$SKILLS/scripts/lint_campaign_gc.sh"
 source "$SKILLS/scripts/lint_campaign_focus.sh"
 # shellcheck source=scripts/lint_campaign_migration.sh
 source "$SKILLS/scripts/lint_campaign_migration.sh"
+# shellcheck source=scripts/lint_campaign_rustflags.sh
+source "$SKILLS/scripts/lint_campaign_rustflags.sh"
 if [[ "$action" == init || "$action" == init-issues ]]; then
     manifest=''
     if [[ "$action" == init-issues ]]; then

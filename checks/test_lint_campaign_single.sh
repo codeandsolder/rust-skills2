@@ -61,11 +61,12 @@ esac
 mkdir -p "$CARGO_TARGET_DIR"
 touch "$CARGO_TARGET_DIR/reuse-fixture" "$(dirname "$CARGO_TARGET_DIR")/transaction-scratch"
 [[ ! -e "$here/block-shared" && $(<bad.md) != bad ]]
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C target-cpu=x86-64-v2'
 cargo +nightly test --locked --lib
 jq -cn --arg base "$1" --arg head "$head" --arg branch "$2" \
     --arg compiler "$RUSTUP_TOOLCHAIN" --arg target "$CARGO_TARGET_DIR" --arg build "$CARGO_BUILD_BUILD_DIR" '
     {base:$base,head:$head,branch:$branch,compiler:$compiler,
-     rustflags:"-C target-cpu=x86-64-v2",target_dir:$target,build_dir:$build}
+     rustflags_env:{"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS":"-C target-cpu=x86-64-v2"},target_dir:$target,build_dir:$build}
 ' >"$3"
 GATE
 (cd "$repo"; bash "$tool" init-issues "$state" main "$tmp/worktrees" "$tmp/issues.json" \
@@ -89,7 +90,7 @@ claim_edit 2 second.md second
 claim_edit 3 overlap.md $'changed top\nmiddle one\nmiddle two\nmiddle three\nmiddle four\nbottom'
 claim_edit 4 overlap.md $'top\nmiddle one\nmiddle two\nmiddle three\nmiddle four\nchanged bottom'
 for issue in 1 2 3 4; do
-    submit "$issue" "test \"\$RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test \"\$(<first.md)\" = first && printf '%s\n' '$issue' >>'$tmp/focused.log'"
+    submit "$issue" "test \"\$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS\" = '-C target-cpu=x86-64-v2' && test \"\$(<first.md)\" = first && printf '%s\n' '$issue' >>'$tmp/focused.log'"
 done
 run drain
 [[ $(gate_count) == 4 ]]
