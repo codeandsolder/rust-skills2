@@ -23,7 +23,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-test = "0.2"
 log = "0.4"
-smallvec = "1"
+smallvec = "2"
 arrayvec = "0.7"
 thin-vec = "0.2"
 bytes = "1"
