@@ -28,7 +28,7 @@ Rust 1.101.0 was released on 2026-12-24. This is the stable baseline for new sta
 
 ## Migration hazards
 
-- Do not discard a `DropGuard` with `let _ = ...`: immediate destruction runs its cleanup; Rust 1.101 diagnoses this with `let_underscore_drop_guard`. Keep an actual binding for the desired lifetime.
+- Do not construct a `DropGuard` in a wildcard statement such as `let _ = DropGuard::new(...)`: the temporary is immediately dropped and executes cleanup. Rust 1.101 diagnoses this with `let_underscore_drop_guard`. Bind the guard to `_guard` or another real local variable for the intended lifetime.
 - Safe function pointers with non-Rust ABIs implement the Fn traits. This does not make arbitrary foreign calls safe. C and C-unwind function signatures have an ABI compatibility guarantee, but unwind and foreign ownership contracts remain distinct.
 - Review zero-sized C ABI types: Rust no longer assumes all ZSTs are ABI-compatible. Test real foreign calls. Windows GNU targets now use native TLS.
 - Fix cfg attributes on expressions that would yield invalid syntax when removed, and code mutating matched places in guards or indexed slices during index evaluation. Use valid syntax/data ownership, not diagnostic suppressions.

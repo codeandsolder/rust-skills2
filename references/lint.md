@@ -17,6 +17,6 @@
 - [`lint-dylint-custom`](../rules/lint-dylint-custom.md) - Use Dylint for compiler-resolved project-specific lints when existing Clippy and simpler static checks cannot express the contract
 - [`lint-edition-2024`](../rules/lint-edition-2024.md) - Use the `rust_2024_compatibility` lint group and `cargo fix --edition` to audit edition-sensitive code before switching to Rust 2024
 - [`lint-lints-table`](../rules/lint-lints-table.md) - Use the `[lints]` table in `Cargo.toml` for canonical lint configuration (Rust 1.74+)
-- [`lint-uplifted`](../rules/lint-uplifted.md) - Track Clippy lints uplifted into rustc and adjacent compiler lint changes (Rust 1.86-1.100)
+- [`lint-uplifted`](../rules/lint-uplifted.md) - Track Clippy lints uplifted into rustc and adjacent compiler lint changes (Rust 1.86-1.101)
 - [`lint-cargo-unused-dependencies`](../rules/lint-cargo-unused-dependencies.md) - Use Cargo 1.100's `cargo::unused_dependencies` lint for manifest hygiene; check all relevant targets before trusting an absence of warnings
 - [`lint-rustdoc-table`](../rules/lint-rustdoc-table.md) - Keep rustdoc Markdown tables syntactically valid; Rust 1.100 adds `invalid_markdown_table` diagnostics
