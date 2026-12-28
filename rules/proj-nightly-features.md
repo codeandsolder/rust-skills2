@@ -8,7 +8,7 @@ Nightly can eliminate substantial bespoke code (portable SIMD, typed const compu
 
 ## Current feature guide
 
-Verified against Rust 1.102.0-nightly (bdf712ee87, 2026-11-21), compared with Rust 1.100.0. This is a curated selection, not every experimental gate.
+Curated against the previously tested Rust 1.102.0-nightly (bdf712ee87, 2026-11-21); language feature inventory refreshed from Rust 1.103.0-nightly (9431e4e32, 2026-12-23; nightly-2026-12-24). Stable baseline: Rust 1.101.0. The dated compiler selected by the repository remains authoritative; this source inventory is not qualification of a new pin.
 
 | Feature gate | When to consider it | Important constraint |
 |---|---|---|
@@ -127,17 +127,17 @@ fn descriptor_metadata(fd: std::os::fd::BorrowedFd<'_>) -> io::Result<fs::Metada
 fn main() {}
 ```
 
-## Stabilization watchlist
+## Stable 1.101 and remaining feature gates
 
-The 1.102 nightly library records stabilization of the following for 1.101; feature flags are unnecessary once the toolchain actually supports those stable APIs. Do not raise a project's compiler baseline merely to silence a diagnostic.
+See [the stable 1.101 guide](../references/stable-rust-1.101.md) for the release's official API changes. Compare actual stable library attributes, not just anticipated stabilization in nightly source; do not raise a project's compiler baseline merely to silence a diagnostic.
 
-- `Result::into_ok` / `into_err` (`unwrap_infallible`): extract from an infallible result without a panic path; the other variant implements `Into<!>` (not merely any type that looks uninhabited).
+- `Result::into_ok` / `into_err` (`unwrap_infallible`): the reviewed nightly has ungated extraction, but the 1.101.0 tagged core source still marks this experimental. On a stable compiler lacking these methods, use exhaustive destructuring of `Result<T, !>` / `Result<!, E>`, not a panicking unwrap.
 - `Vec::try_remove`: checked removal without an indexing panic.
-- `Arc::is_unique` / `Rc::is_unique`: uniqueness checks; not equivalent to a general proof based on an arbitrary reference count snapshot. The promoted 2026-12-03 nightly still requires `#![feature(arc_is_unique)]`; verify stabilization against the actual pinned compiler.
+- `Arc::is_unique` / `Rc::is_unique` remain nightly-gated in the reviewed compiler; retain `#![feature(arc_is_unique)]`. The current stable Arc documentation still marks it experimental. The result is not a general proof of uniqueness when concurrent clones or downgrades can occur; prefer `get_mut` for safe exclusive access.
 - `[T]::split_once` / `rsplit_once`: split at the first/last matching element.
 - Unsigned integer funnel shifts: prefer the native operations when two-word shift semantics match. Counts must be below the bit width for predictable behavior (overflow-checked builds panic on larger counts); unchecked variants require that bound for safety.
 - `#[optimize(...)]` (`optimize_attribute`): the language feature is accepted for 1.101 and already ungated on this nightly; verify supported arguments and optimization behavior.
-- Other source-level stabilization changes include `cstr_display`, `debug_closure_helpers`, `exclusive_wrapper`, `int_from_ascii`, `pointer_try_cast_aligned`, `ptr_cast_slice`, `string_into_chars`, and const collection length APIs.
+- Stable 1.101 also includes `SyncView`, CStr display, debug-builder closure helpers, pointer checked-alignment and slice casts, String character iteration, and const collection length APIs. Verify individual API versions rather than assuming every gate with a similar name was stabilized.
 
 The following operations compile on the promoted nightly. The uniqueness
 checks still require an explicit library feature gate.
@@ -174,6 +174,10 @@ fn main() {
     assert_eq!(shifted(0x12, 0x34), 0x23);
 }
 ```
+
+## December nightly language-gate changes
+
+The exact 9431e4e32 compiler source adds three gate names versus the November 21 inventory: `asm_nonnull_inputs` ([#166132](https://github.com/rust-lang/rust/issues/166132)) for thin NonNull operands in inline assembly, `lint_c_buffer_length` ([#162563](https://github.com/rust-lang/rust/issues/162563)) for pointer/length diagnostic annotations, and the internal `cfg_c_types`. These are not blanket replacements for existing code. Assembly still requires the actual operand, target ABI, register, memory and side-effect contracts; annotations do not prove pointer validity. Internal gates are not project APIs.
 
 ## Toolchain and verification
 

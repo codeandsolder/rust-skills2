@@ -43,6 +43,9 @@ fn process_queue(items: impl IntoIterator<Item = String>) {
 }
 
 fn sliding_window_max(values: &[i32], k: usize) -> Vec<i32> {
+    if k == 0 || k > values.len() {
+        return Vec::new();
+    }
     // VecDeque also shines as a fixed-size sliding window.
     let mut window: VecDeque<i32> = VecDeque::with_capacity(k);
     let mut result = Vec::with_capacity(values.len().saturating_sub(k) + 1);
@@ -73,10 +76,12 @@ fn main() {
 |---|---|
 | General-purpose growable list | `Vec<T>` |
 | FIFO queue, deque, or sliding window | `VecDeque<T>` |
-| Need O(1) split/splice at arbitrary positions | consider `VecDeque<T>` or rethink the design |
+| Frequent arbitrary-position insertion/removal | Measure the actual access pattern; neither Vec nor VecDeque guarantees O(1) arbitrary-position operations |
 | Linked list (almost never) | `LinkedList<T>` — only if profiling proves it faster |
 
 **Conversion:** `Vec` and `VecDeque` convert cheaply into each other via `From`/`Into` when you need to switch representation.
+
+Rust 1.101 adds `Vec::try_remove` for checked ordered removal and guarantees in-place `Vec::into_boxed_slice` when length equals capacity. Slice `split_once` and `rsplit_once` handle first/last matching delimiters without manually constructing indices.
 
 ## See Also
 

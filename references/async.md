@@ -1,0 +1,25 @@
+# 6. Async/Await (HIGH)
+
+- [`async-tokio-runtime`](../rules/async-tokio-runtime.md) - Start with Tokio's default runtime configuration; choose runtime flavor and tuning from execution requirements and measurements
+- [`async-no-lock-await`](../rules/async-no-lock-await.md) - Keep blocking lock guards out of awaited sections; use an async mutex when exclusive access itself must span `.await`.
+- [`async-spawn-blocking`](../rules/async-spawn-blocking.md) - Use `spawn_blocking` for blocking synchronous work; bound CPU-heavy work or use a dedicated CPU pool such as Rayon
+- [`async-tokio-fs`](../rules/async-tokio-fs.md) - Use `tokio::fs` for ordinary filesystem operations from async code; use dedicated async types for pipes/devices and other special files
+- [`async-cancellation-token`](../rules/async-cancellation-token.md) - Use `CancellationToken` when tasks need explicit cooperative cancellation
+- [`async-join-parallel`](../rules/async-join-parallel.md) - Use `join!` / `try_join!` for a fixed set of independent futures; they run concurrently on one task, not in parallel by themselves
+- [`async-try-join`](../rules/async-try-join.md) - Use `try_join!` for a fixed set of fallible futures that should run concurrently and stop when one returns an error
+- [`async-select-racing`](../rules/async-select-racing.md) - Use `tokio::select!` to wait on several async events, while reasoning explicitly about cancellation of the losing futures
+- [`async-bounded-channel`](../rules/async-bounded-channel.md) - Prefer bounded channels when backlog growth must be constrained; use unbounded channels only when an external invariant bounds the backlog.
+- [`async-mpsc-queue`](../rules/async-mpsc-queue.md) - Use `tokio::sync::mpsc` when an async task needs a single-consumer message queue with Tokio-aware waiting or backpressure
+- [`async-broadcast-pubsub`](../rules/async-broadcast-pubsub.md) - Use `tokio::sync::broadcast` for bounded fan-out where every active subscriber should observe each retained event.
+- [`async-watch-latest`](../rules/async-watch-latest.md) - Use `watch` when receivers need the latest state, not a lossless history of every update
+- [`async-oneshot-response`](../rules/async-oneshot-response.md) - Use `tokio::sync::oneshot` when exactly one value should travel from one sender to one receiver, especially for actor-style request-response.
+- [`async-joinset-structured`](../rules/async-joinset-structured.md) - Use `JoinSet` to track a dynamic collection of Tokio tasks when completion order and lifecycle control matter
+- [`async-clone-before-await`](../rules/async-clone-before-await.md) - Do not clone merely because an `.await` exists; clone or move ownership when a task/lifetime boundary actually requires ownership.
+- [`async-fn-in-trait`](../rules/async-fn-in-trait.md) - Use native `async fn` in traits for static dispatch when its return-future bounds fit the API
+- [`async-async-fn-bounds`](../rules/async-async-fn-bounds.md) - Use `AsyncFn`/`AsyncFnMut`/`AsyncFnOnce` bounds instead of `F: Fn() -> Fut, Fut: Future`
+- [`async-cancel-safety`](../rules/async-cancel-safety.md) - Ensure futures used in `tokio::select!` branches are cancellation-safe
+- [`async-blocking-detection`](../rules/async-blocking-detection.md) - Detect async worker stalls with latency/console instrumentation; treat blocking-pool metrics as pool pressure, not proof that async workers are blocked
+- [`async-runtime-metrics`](../rules/async-runtime-metrics.md) - Use Tokio runtime metrics as scheduler telemetry, and distinguish stable metrics from `tokio_unstable` instrumentation
+- [`async-structured-concurrency`](../rules/async-structured-concurrency.md) - Combine `JoinSet` + `CancellationToken` + `select!` for structured async task management
+- [`async-cooperative-budget`](../rules/async-cooperative-budget.md) - Bound work per async scheduling turn and batch ready operations when it improves throughput without violating latency or cancellation requirements
+- [`async-future-layout`](../rules/async-future-layout.md) - Measure hot future state size and retain only the data needed across suspension points; preserve laziness, lifetime, and cancellation semantics

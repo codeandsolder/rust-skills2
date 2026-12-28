@@ -1,6 +1,6 @@
 # lint-uplifted
 
-> Track Clippy lints uplifted into rustc and adjacent compiler lint changes (Rust 1.86-1.100)
+> Track Clippy lints uplifted into rustc and adjacent compiler lint changes (Rust 1.86-1.101)
 
 **Rule**: `lint-uplifted`
 
@@ -130,6 +130,10 @@ c_void_returns                 = "warn"
 - Rustdoc adds `invalid_markdown_table` for malformed table markup.
 - Cargo has **its own** stable `[lints.cargo]` namespace; `cargo::unused_dependencies` is not a rustc or Clippy lint.
 - Rust 1.100 treats `Infallible` as `!` and changes never-type fallback in pre-2024 editions. This is primarily a type-system migration, not a lint uplift.
+
+## Rust 1.101
+
+The compiler's `let_underscore_drop_guard` diagnostic rejects immediately discarding a newly constructed cleanup guard. Bind it for the intended lifetime rather than writing `let _ = DropGuard::new(...)`. Compatibility diagnostics also cover invalid cfg-expression placement, accidental unstable intrinsic imports, `#[no_link]`, and unsafe panic handlers; fix the source contract before considering a narrowly scoped exception for a suppressible lint. See the [complete Rust 1.101 release notes](https://doc.rust-lang.org/releases.html#version-11010-2026-12-24).
 
 ## See Also
 

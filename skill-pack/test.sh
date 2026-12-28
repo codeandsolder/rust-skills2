@@ -8,6 +8,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 root="$scratch/checkout"
 output="$scratch/output"
 mkdir -p "$root/rules/nested"
+mkdir -p "$root/references"
+printf "summary\n" > "$root/references/own.md"
 printf '%s\n' '---' 'name: test-skill' '---' 'Body' > "$root/SKILL.md"
 printf 'test license\n' > "$root/LICENSE"
 for ((i=0;i<1000;i++)); do printf 'compress me\n'; done > "$root/rules/ordinary.md"
@@ -16,6 +18,7 @@ printf 'must not be included\n' > "$root/ignored.txt"
 pack() { bash "$here/run.sh" "$module" "$root" "$1"; }
 reject() { if pack "$1"; then echo 'invalid input was accepted' >&2; exit 1; fi; }
 reject "$root/rules/new-output"
+reject "$root/references/new-output"
 [[ ! -e "$root/rules/new-output" ]]
 # Exercise the exact native path spelling handed to Git Bash by hosted runners.
 case "$(uname -s)" in
@@ -39,6 +42,7 @@ diff -r "$scratch/expected" "$output"
 mkdir -p "$scratch/extracted" "$scratch/expected-contents/test-skill"
 cp -- "$root/SKILL.md" "$root/LICENSE" "$scratch/expected-contents/test-skill/"
 cp -R -- "$root/rules" "$scratch/expected-contents/test-skill/rules"
+cp -R -- "$root/references" "$scratch/expected-contents/test-skill/references"
 case "$(uname -s)" in
     Darwin)
         LC_ALL=en_US.UTF-8 tar -xf "$output/test-skill.zip" -C "$scratch/extracted"

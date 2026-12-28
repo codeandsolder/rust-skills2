@@ -6,6 +6,7 @@ on:
       - SKILL.md
       - LICENSE
       - "rules/**"
+      - "references/**"
       - "skill-pack/**"
       - "scripts/run-wasi.sh"
       - "scripts/wasmer-runtime.sh"

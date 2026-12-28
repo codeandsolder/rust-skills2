@@ -6,7 +6,7 @@ old=$(git rev-parse --verify "$1^{commit}")
 new=$(git rev-parse --verify "$2^{commit}")
 # The original source boundary and SHA-only churn filter remain authoritative.
 pattern='^[[:space:]]*uses:[[:space:]]*codeandsolder/ci-workflows/[^@]+@[a-f0-9]{40}[[:space:]]+# (main|ci-release)[[:space:]]*$'
-if git diff --quiet -I "$pattern" "$old" "$new" -- .github/actions .github/workflows/strict-rust.yml scripts policy-wasm rules SKILL.md rust-toolchain.toml; then
+if git diff --quiet -I "$pattern" "$old" "$new" -- .github/actions .github/workflows/strict-rust.yml scripts policy-wasm rules references SKILL.md rust-toolchain.toml; then
     :
 else
     status=$?
