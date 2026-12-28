@@ -1,0 +1,26 @@
+# 24. Project Structure (LOW)
+
+- [`proj-lib-main-split`](../rules/proj-lib-main-split.md) - Put reusable or directly importable application logic in a library target; keep binary entry points thin when that separation helps.
+- [`proj-mod-by-feature`](../rules/proj-mod-by-feature.md) - Prefer domain/feature-oriented modules when they keep code that changes together in one place
+- [`proj-flat-small`](../rules/proj-flat-small.md) - Keep small projects flat
+- [`proj-mod-rs-dir`](../rules/proj-mod-rs-dir.md) - Choose a consistent multi-file module layout; both `foo.rs` + `foo/` and `foo/mod.rs` are supported
+- [`proj-pub-crate-internal`](../rules/proj-pub-crate-internal.md) - Use the narrowest visibility that matches the intended module boundary; use `pub(crate)` for APIs shared across the crate but not exposed downstream
+- [`proj-pub-super-parent`](../rules/proj-pub-super-parent.md) - Use `pub(super)` when an item declared in a child module must be visible in its parent module scope
+- [`proj-pub-use-reexport`](../rules/proj-pub-use-reexport.md) - Use `pub use` to curate intentional public paths; do not expose internal module layout or dependency types accidentally.
+- [`proj-prelude-module`](../rules/proj-prelude-module.md) - Offer a small opt-in `prelude` only when callers repeatedly need the same coherent set of imports.
+- [`proj-bin-dir`](../rules/proj-bin-dir.md) - Use `src/bin/` for conventionally discovered additional binary targets
+- [`proj-workspace-large`](../rules/proj-workspace-large.md) - Use workspaces for large projects
+- [`proj-workspace-deps`](../rules/proj-workspace-deps.md) - Use workspace dependency inheritance for consistent versions across crates
+- [`proj-feature-additive`](../rules/proj-feature-additive.md) - Design Cargo features to be additive whenever feature unification can combine them
+- [`proj-msrv-declare`](../rules/proj-msrv-declare.md) - Declare `rust-version` (MSRV) in Cargo.toml and test it in CI
+- [`proj-build-rs-minimal`](../rules/proj-build-rs-minimal.md) - Keep `build.rs` deterministic, narrow its declared inputs, and write generated artifacts under `OUT_DIR`.
+- [`proj-lints-table`](../rules/proj-lints-table.md) - Use `[lints]` / `[workspace.lints]` for centralized lint configuration
+- [`proj-workspace-metadata`](../rules/proj-workspace-metadata.md) - Use `[workspace.package]` for shared metadata inheritance
+- [`proj-workspace-publish`](../rules/proj-workspace-publish.md) - Use `cargo publish --workspace` for native workspace publishing (Rust 1.90+)
+- [`proj-cargo-artifact-layout`](../rules/proj-cargo-artifact-layout.md) - Consume Cargo's supported artifact discovery interfaces instead of depending on intermediate build paths, especially with shared caches and worktrees
+- [`proj-cargo-publish-age`](../rules/proj-cargo-publish-age.md) - Use Cargo 1.100's native dependency cooldown when new releases need time for review, while keeping lockfile changes intentional
+- [`proj-explicit-configuration`](../rules/proj-explicit-configuration.md) - Parse configuration at application boundaries and pass typed values explicitly; never use the process environment as a hidden library or algorithm parameter.
+- [`proj-native-build-orchestration`](../rules/proj-native-build-orchestration.md) - Prefer native Cargo build, test and artifact-discovery interfaces; express nontrivial orchestration as typed programs instead of Makefile or shell-based application logic.
+- [`proj-nightly-features`](../rules/proj-nightly-features.md) - Use the fleet-approved dated nightly for maintained projects; track feature gates and remove them when the required API stabilizes
+- [`proj-explicit-startup`](../rules/proj-explicit-startup.md) - Initialize application state and register services explicitly at the owning application boundary, not as hidden pre-main or library side effects
+- [`proj-rust-native-porting`](../rules/proj-rust-native-porting.md) - Preserve the source program's intended algorithmic and domain contracts while redesigning ownership, failure channels, and architecture for Rust

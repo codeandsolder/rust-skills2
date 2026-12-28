@@ -99,7 +99,15 @@ fn validate_rules(files: &BTreeMap<String, String>, skill: &str) -> Result<Vec<S
 pub fn validate(root: &Path) -> Result<()> {
     let files = rules(root)?;
     let skill = fs::read_to_string(root.join("SKILL.md"))?;
-    let errors = validate_rules(&files, &skill)?;
+    let mut summaries = String::new();
+    for (prefix, _, _) in CATEGORIES {
+        let path = category_path(prefix);
+        if !skill.contains(&format!("]({path})")) {
+            return Err(invalid(format!("SKILL.md missing link to {path}")).into());
+        }
+        summaries.push_str(&fs::read_to_string(root.join(path))?);
+    }
+    let errors = validate_rules(&files, &summaries)?;
     if !errors.is_empty() {
         return Err(invalid(format!(
             "VALIDATION FAILED ({} problem(s)):\n{}",
@@ -193,11 +201,16 @@ fn render_readme(readme: &str, total: usize) -> Result<String> {
     Ok(readme_new)
 }
 
+fn category_path(prefix: &str) -> String {
+    format!("references/{}.md", prefix.trim_end_matches('-'))
+}
+
 fn render_index(
     files: &BTreeMap<String, String>,
     skill: &str,
     readme: &str,
-) -> Result<(String, String)> {
+    previous: &str,
+) -> Result<BTreeMap<String, String>> {
     let names = files.keys().cloned().collect::<BTreeSet<_>>();
     let prefixes: BTreeSet<_> = CATEGORIES.iter().map(|category| category.0).collect();
     let unknown: Vec<_> = names
@@ -219,7 +232,7 @@ fn render_index(
     let link = Regex::new(r"rules/([a-z0-9-]+)\.md")?;
     let mut existing = Vec::new();
     let mut seen = BTreeSet::new();
-    for capture in link.captures_iter(skill) {
+    for capture in link.captures_iter(previous) {
         let name = capture[1].to_owned();
         if seen.insert(name.clone()) {
             existing.push(name);
@@ -227,7 +240,7 @@ fn render_index(
     }
 
     let mut rows = Vec::new();
-    let mut sections = Vec::new();
+    let mut output = BTreeMap::new();
     let mut total = 0;
     for (index, &(prefix, title, impact)) in CATEGORIES.iter().enumerate() {
         let group: BTreeSet<_> = names
@@ -242,13 +255,14 @@ fn render_index(
             .collect();
         ordered.extend(group.difference(&seen).cloned());
         total += ordered.len();
+        let path = category_path(prefix);
         rows.push(format!(
-            "| {} | {title} | {impact} | `{prefix}` | {} |",
+            "| {} | {title} | {impact} | [`{prefix}`]({path}) | {} |",
             index + 1,
             ordered.len()
         ));
         let mut lines = vec![
-            format!("### {}. {title} ({impact})", index + 1),
+            format!("# {}. {title} ({impact})", index + 1),
             String::new(),
         ];
         for name in &ordered {
@@ -256,11 +270,11 @@ fn render_index(
                 .get(name)
                 .ok_or_else(|| invalid(format!("missing {name}")))?;
             lines.push(format!(
-                "- [`{name}`](rules/{name}.md) - {}",
+                "- [`{name}`](../rules/{name}.md) - {}",
                 summary(name, text)?
             ));
         }
-        sections.push(lines.join("\n"));
+        output.insert(path, format!("{}\n", lines.join("\n")));
     }
 
     let table = format!(
@@ -268,18 +282,11 @@ fn render_index(
          |----------|----------|--------|--------|-------|\n{}",
         rows.join("\n")
     );
-    let quickref = sections.join("\n\n");
     let revised = section(
         skill,
         "## Rule Categories by Priority\n\n",
-        "\n\n---\n\n## Quick Reference",
+        "\n\n<!-- end categories -->",
         &table,
-    )?;
-    let revised = section(
-        &revised,
-        "## Quick Reference\n\n",
-        "\n\n---\n\n## Recommended Cargo.toml Settings",
-        &quickref,
     )?;
     let revised = replace_count(
         &revised,
@@ -287,7 +294,9 @@ fn render_index(
         &format!("{total} rules across {} categories", CATEGORIES.len()),
     )?;
 
-    Ok((revised, render_readme(readme, total)?))
+    output.insert("SKILL.md".into(), revised);
+    output.insert("README.md".into(), render_readme(readme, total)?);
+    Ok(output)
 }
 
 /// Rebuild the human-readable rule index. Check mode never modifies files.
@@ -296,19 +305,37 @@ fn render_index(
 /// Returns an error for malformed rule metadata, missing files or stale indexes.
 pub fn index(root: &Path, check: bool) -> Result<()> {
     let files = rules(root)?;
-    let skill_path = root.join("SKILL.md");
-    let readme_path = root.join("README.md");
-    let current_skill = fs::read_to_string(&skill_path)?;
-    let current_readme = fs::read_to_string(&readme_path)?;
-    let (new_skill, new_readme) = render_index(&files, &current_skill, &current_readme)?;
+    let mut previous = String::new();
+    for (prefix, _, _) in CATEGORIES {
+        match fs::read_to_string(root.join(category_path(prefix))) {
+            Ok(text) => previous.push_str(&text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let output = render_index(
+        &files,
+        &fs::read_to_string(root.join("SKILL.md"))?,
+        &fs::read_to_string(root.join("README.md"))?,
+        &previous,
+    )?;
+    let mut stale = Vec::new();
+    for (name, text) in output {
+        let path = root.join(&name);
+        if fs::read_to_string(&path)
+            .as_ref()
+            .is_ok_and(|current| current == &text)
+        {
+            continue;
+        }
+        if check {
+            stale.push(name);
+        } else {
+            fs::create_dir_all(root.join("references"))?;
+            fs::write(path, text)?;
+        }
+    }
     if check {
-        let mut stale = Vec::new();
-        if current_skill != new_skill {
-            stale.push("SKILL.md");
-        }
-        if current_readme != new_readme {
-            stale.push("README.md");
-        }
         if !stale.is_empty() {
             return Err(invalid(format!(
                 "OUT OF DATE: {} — run rust-skills-ci ROOT index",
@@ -322,12 +349,6 @@ pub fn index(root: &Path, check: bool) -> Result<()> {
             CATEGORIES.len()
         );
     } else {
-        if current_skill != new_skill {
-            fs::write(&skill_path, new_skill)?;
-        }
-        if current_readme != new_readme {
-            fs::write(&readme_path, new_readme)?;
-        }
         println!(
             "wrote index: {} rules across {} categories",
             files.len(),
@@ -427,13 +448,13 @@ mod tests {
             "unknown-contract".to_owned(),
             "# unknown-contract\n> Summary".to_owned(),
         );
-        assert!(render_index(&docs, "", "").is_err());
+        assert!(render_index(&docs, "", "", "").is_err());
         docs.clear();
         docs.insert(
             "own-contract".to_owned(),
             "# own-contract\n> Summary".to_owned(),
         );
-        assert!(render_index(&docs, "", "").is_err());
+        assert!(render_index(&docs, "", "", "").is_err());
     }
 
     #[test]
@@ -441,8 +462,11 @@ mod tests {
         let mut docs = BTreeMap::new();
         docs.insert("own-b".into(), "# own-b\n> B summary".into());
         docs.insert("own-a".into(), "# own-a\n> A summary".into());
-        let skill = "## Rule Categories by Priority\n\nprevious\n\n---\n\n## Quick Reference\n\n- [`own-b`](rules/own-b.md)\n- [`own-a`](rules/own-a.md)\n\n---\n\n## Recommended Cargo.toml Settings";
-        let (result, _) = render_index(&docs, skill, "")?;
+        let skill = "## Rule Categories by Priority\n\nprevious\n\n<!-- end categories -->";
+        let output = render_index(&docs, skill, "", "../rules/own-b.md ../rules/own-a.md")?;
+        let result = &output["references/own.md"];
+        assert!(output["SKILL.md"].contains("](references/own.md)"));
+        assert!(!output["SKILL.md"].contains("rules/"));
         let b = result
             .find("- [`own-b`]")
             .ok_or_else(|| invalid("missing rule"))?;

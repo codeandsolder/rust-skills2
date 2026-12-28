@@ -16,7 +16,7 @@ bash skill-pack/run.sh /path/to/build/wasm32-wasip1/release/skill-pack.wasm . di
 bash skill-pack/test.sh /path/to/build/wasm32-wasip1/release/skill-pack.wasm
 ```
 
-The host enumerates only SKILL.md, LICENSE and rules (including nested files),
+The host enumerates only SKILL.md, LICENSE, references and rules (including nested files),
 rejects symlinks, and supplies explicit file paths to the guest. The guest
 sorts entries, uses fixed DOS timestamps of 1980-01-01 00:00:00 and Unix
 permissions 0644, validates the skill name and path inventory, and reads the

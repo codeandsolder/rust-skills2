@@ -52,7 +52,9 @@ fn validate_paths(paths: &[String]) -> Result<()> {
             || name
                 .split('/')
                 .any(|part| part.is_empty() || part == "." || part == "..")
-            || !(matches!(name.as_str(), "LICENSE" | "SKILL.md") || name.starts_with("rules/"))
+            || !(matches!(name.as_str(), "LICENSE" | "SKILL.md")
+                || name.starts_with("rules/")
+                || name.starts_with("references/"))
             || !seen.insert(name.as_str())
         {
             return Err(invalid(format!("invalid or duplicate package path: {name}")).into());
@@ -168,7 +170,12 @@ mod tests {
 
     #[test]
     fn archive_paths_are_unique_and_bounded() -> Result<()> {
-        let base = vec!["LICENSE".into(), "SKILL.md".into(), "rules/one.md".into()];
+        let base = vec![
+            "LICENSE".into(),
+            "SKILL.md".into(),
+            "references/own.md".into(),
+            "rules/one.md".into(),
+        ];
         validate_paths(&base)?;
         for name in [
             "rules/../escape",

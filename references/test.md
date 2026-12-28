@@ -1,0 +1,25 @@
+# 20. Testing (MEDIUM)
+
+- [`test-cfg-test-module`](../rules/test-cfg-test-module.md) - Put unit tests in `#[cfg(test)] mod tests { }` within each module
+- [`test-use-super`](../rules/test-use-super.md) - Use `use super::*;` in test modules to access parent module items
+- [`test-integration-dir`](../rules/test-integration-dir.md) - Put external-API integration tests in Cargo's `tests/` targets
+- [`test-descriptive-names`](../rules/test-descriptive-names.md) - Use descriptive test names that explain what is being tested
+- [`test-arrange-act-assert`](../rules/test-arrange-act-assert.md) - Structure tests with clear Arrange, Act, Assert sections
+- [`test-proptest-properties`](../rules/test-proptest-properties.md) - Use proptest for property-based testing
+- [`test-mockall-mocking`](../rules/test-mockall-mocking.md) - Use mockall for trait mocking
+- [`test-mock-traits`](../rules/test-mock-traits.md) - Put meaningful external dependencies behind replaceable boundaries when that improves testing
+- [`test-fixture-raii`](../rules/test-fixture-raii.md) - Use RAII for owned test resources; do not confuse cleanup with safe mutation of process-global state
+- [`test-tokio-async`](../rules/test-tokio-async.md) - Use `#[tokio::test]` for ordinary Tokio-driven async tests, and configure the runtime flavor only when the test needs it
+- [`test-should-panic`](../rules/test-should-panic.md) - Use `#[should_panic]` for tests whose success condition is a deliberate panic
+- [`test-criterion-bench`](../rules/test-criterion-bench.md) - Use `criterion` for benchmarking (or `divan` for simpler workflows)
+- [`test-doctest-examples`](../rules/test-doctest-examples.md) - Keep public documentation examples executable as doctests when practical
+- [`test-loom-concurrency`](../rules/test-loom-concurrency.md) - Use `loom` to exhaustively test lock-free and concurrent code
+- [`test-snapshot-testing`](../rules/test-snapshot-testing.md) - Use snapshot tests for complex output that humans should review as a whole
+- [`test-assert-matches`](../rules/test-assert-matches.md) - Use `assert_matches!` / `debug_assert_matches!` (Rust 1.96+) for pattern-based assertions
+- [`test-coverage-llvm-cov`](../rules/test-coverage-llvm-cov.md) - Use `cargo-llvm-cov` for LLVM-based code coverage
+- [`test-fuzzing-minimal`](../rules/test-fuzzing-minimal.md) - Use `cargo-fuzz` for fuzz testing critical functions
+- [`test-insta-snapshot`](../rules/test-insta-snapshot.md) - Use `insta` for snapshot/approval testing
+- [`test-nextest-workflow`](../rules/test-nextest-workflow.md) - Use `cargo-nextest` for faster execution and CI partitioning
+- [`test-rstest-fixtures`](../rules/test-rstest-fixtures.md) - Use `rstest` for parameterized tests, fixtures, and async test setup
+- [`test-independent-oracle`](../rules/test-independent-oracle.md) - Derive expected behavior from an independent specification, reference implementation, known result, or meaningful property rather than duplicating the implementation under test
+- [`test-mutation-testing`](../rules/test-mutation-testing.md) - Use focused mutation testing to discover semantic test gaps; investigate surviving meaningful mutants instead of maximizing a score

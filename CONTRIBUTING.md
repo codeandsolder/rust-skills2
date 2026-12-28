@@ -50,7 +50,7 @@ adding a rule, improving an existing one, or fixing an example.
    compile harness can verify them. Keep error/log message strings lowercase
    with no trailing punctuation.
 
-4. **Regenerate the index** so `SKILL.md` and the README counts stay in sync —
+4. **Regenerate the index** so `SKILL.md`, the category indexes in `references/`, and the README counts stay in sync —
    never hand-edit the generated table or Quick Reference:
 
    ```bash

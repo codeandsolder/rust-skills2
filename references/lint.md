@@ -1,0 +1,22 @@
+# 25. Clippy & Linting (LOW)
+
+- [`lint-deny-correctness`](../rules/lint-deny-correctness.md) - Deny clippy::correctness and equivalent rustc lints
+- [`lint-warn-suspicious`](../rules/lint-warn-suspicious.md) - Enable clippy::suspicious for likely bugs
+- [`lint-warn-style`](../rules/lint-warn-style.md) - Enable `clippy::style` for established Rust idioms, while treating its suggestions as reviewable guidance rather than formatting law
+- [`lint-warn-complexity`](../rules/lint-warn-complexity.md) - Enable `clippy::complexity` to catch needlessly complicated expressions and operations
+- [`lint-warn-perf`](../rules/lint-warn-perf.md) - Enable `clippy::perf` for established performance anti-patterns; measure before adding optimizer hints
+- [`lint-pedantic-selective`](../rules/lint-pedantic-selective.md) - Enable `clippy::pedantic` as a baseline, review its findings individually, and use narrow reasoned `#[expect]` exceptions instead of disabling lints with `allow`
+- [`lint-missing-docs`](../rules/lint-missing-docs.md) - Warn on missing documentation for public items
+- [`lint-unsafe-doc`](../rules/lint-unsafe-doc.md) - Document every unsafe operation with the invariant that makes it sound
+- [`lint-cargo-metadata`](../rules/lint-cargo-metadata.md) - Enable clippy::cargo for published crates
+- [`lint-rustfmt-check`](../rules/lint-rustfmt-check.md) - Run cargo fmt --check in CI
+- [`lint-workspace-lints`](../rules/lint-workspace-lints.md) - Configure lints at workspace level for consistent enforcement
+- [`lint-cfg-check`](../rules/lint-cfg-check.md) - Enable `unexpected_cfgs` and declare known cfgs to catch feature-gate typos
+- [`lint-clippy-nursery-selected`](../rules/lint-clippy-nursery-selected.md) - Keep nursery lints enabled in shared strict CI except mutually contradictory rules resolved by the central gate; review genuine heuristic exceptions individually and re-check group membership when the toolchain changes
+- [`lint-cargo-unused-features`](../rules/lint-cargo-unused-features.md) - Audit unused Cargo feature flags using their actual activation graph; Cargo 1.100 and the reviewed 1.102 nightly do not recognize an `unused_features` lint
+- [`lint-dylint-custom`](../rules/lint-dylint-custom.md) - Use Dylint for compiler-resolved project-specific lints when existing Clippy and simpler static checks cannot express the contract
+- [`lint-edition-2024`](../rules/lint-edition-2024.md) - Use the `rust_2024_compatibility` lint group and `cargo fix --edition` to audit edition-sensitive code before switching to Rust 2024
+- [`lint-lints-table`](../rules/lint-lints-table.md) - Use the `[lints]` table in `Cargo.toml` for canonical lint configuration (Rust 1.74+)
+- [`lint-uplifted`](../rules/lint-uplifted.md) - Track Clippy lints uplifted into rustc and adjacent compiler lint changes (Rust 1.86-1.100)
+- [`lint-cargo-unused-dependencies`](../rules/lint-cargo-unused-dependencies.md) - Use Cargo 1.100's `cargo::unused_dependencies` lint for manifest hygiene; check all relevant targets before trusting an absence of warnings
+- [`lint-rustdoc-table`](../rules/lint-rustdoc-table.md) - Keep rustdoc Markdown tables syntactically valid; Rust 1.100 adds `invalid_markdown_table` diagnostics
