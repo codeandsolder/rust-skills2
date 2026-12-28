@@ -4,11 +4,11 @@
 
 ## Why It Matters
 
-`SmallVec<[T; N]>` stores up to `N` elements inline in the `SmallVec` value and spills to a heap allocation when it grows beyond that inline capacity. This can avoid allocations for the common small case while preserving a Vec-like growable API.
+`SmallVec<T, N>` stores up to `N` elements inline in the `SmallVec` value and spills to a heap allocation when it grows beyond that inline capacity. This can avoid allocations for the common small case while preserving a Vec-like growable API.
 
 The trade-off is not free: inline storage makes every `SmallVec` value larger, moves can copy that inline storage, and operations must support both inline and spilled representations. Choose `N` from real workload data rather than folklore, and benchmark when this sits on a hot path.
 
-As of August 2026, the stable 1.x release is SmallVec 1.15.2; a 2.0 alpha line also exists. Do not write production guidance against an alpha API unless the project intentionally depends on it.
+SmallVec 2.0 uses an element type and const inline capacity. For code still using 1.x, the inline capacity was specified as an array type; migrate to the 2.x API when upgrading the dependency.
 
 ## Bad
 
@@ -34,23 +34,23 @@ fn get_path_components(path: &str) -> Vec<&str> {
 
 <!-- rust-check: compile -->
 ```rust
-use smallvec::{smallvec, SmallVec};
+use smallvec::SmallVec;
 
 #[derive(Debug)]
 struct ValidationError;
 struct Input;
 
-fn get_path_components(path: &str) -> SmallVec<[&str; 8]> {
+fn get_path_components(path: &str) -> SmallVec<&str, 8> {
     path.split('/').collect()
 }
 
-fn validate(_input: &Input) -> SmallVec<[ValidationError; 4]> {
+fn validate(_input: &Input) -> SmallVec<ValidationError, 4> {
     let mut errors = SmallVec::new();
     errors.push(ValidationError);
     errors
 }
 
-let v: SmallVec<[i32; 4]> = smallvec![1, 2, 3];
+let v: SmallVec<i32, 4> = [1, 2, 3].into_iter().collect();
 assert!(!v.spilled());
 ```
 
@@ -65,7 +65,7 @@ use smallvec::SmallVec;
 
 // A protocol allows at most four short routing tags in the common case, but
 // forward-compatible inputs may contain more.
-type RoutingTags<'a> = SmallVec<[&'a str; 4]>;
+type RoutingTags<'a> = SmallVec<&'a str, 4>;
 
 fn tags(input: &str) -> RoutingTags<'_> {
     input.split(',').filter(|s| !s.is_empty()).collect()
@@ -79,7 +79,7 @@ A type alias does not make `4` universally optimal; it documents the capacity ch
 ```rust
 use smallvec::SmallVec;
 
-let mut values: SmallVec<[u8; 4]> = SmallVec::new();
+let mut values: SmallVec<u8, 4> = SmallVec::new();
 values.extend([1, 2, 3]);
 assert!(!values.spilled());
 
@@ -93,7 +93,7 @@ This is often more useful than relying on assumed struct sizes: actual represent
 
 | Situation | Prefer |
 |-----------|--------|
-| Usually small, occasionally larger | `SmallVec<[T; N]>` |
+| Usually small, occasionally larger | `SmallVec<T, N>` |
 | Hard maximum, no heap fallback | `ArrayVec<T, N>` |
 | Variable/unbounded and allocation is fine | `Vec<T>` |
 | Known approximate final length | `Vec::with_capacity(...)` |
@@ -118,7 +118,7 @@ assert_eq!(&parse_rgb("10,20,30")[..], &[10, 20, 30]);
 
 ```toml
 [dependencies]
-smallvec = "1.15"
+smallvec = "2"
 ```
 
 ## See Also
