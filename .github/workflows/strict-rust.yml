@@ -74,7 +74,7 @@ jobs:
     needs: dependency-scan
     if: ${{ always() && !cancelled() }}
     name: Strict Rust + Python policy
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","Linux","X64","local-ci"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","Linux","X64","local-ci"]') || 'ubuntu-26.04' }} # renovate: github-runner
     timeout-minutes: 45
     steps:
       - name: Require independent dependency scan

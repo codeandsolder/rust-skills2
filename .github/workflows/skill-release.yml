@@ -93,12 +93,12 @@ jobs:
       fail-fast: false
       matrix:
         # These checks validate OS portability, not CPU-specific execution.
-        # Preserve the required OS check names while using the Intel pool.
+        # The OS field is the existing check identity; the runner field selects the image.
         include:
           - os: macos-15
-            runner: macos-15-intel
+            runner: macos-26-intel # renovate: github-runner
           - os: windows-2025
-            runner: windows-2025
+            runner: windows-2025 # renovate: github-runner
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 5
     steps:
