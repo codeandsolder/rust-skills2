@@ -28,7 +28,7 @@ runs:
   steps:
     - name: Resolve one quarantined compiler
       id: compiler
-      uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@866eddbb91c966042ad556bbe5d942e38422130a # ci-release
+      uses: codeandsolder/ci-workflows/.github/actions/resolve-rust-toolchain@47dc2e3684936c752baba5cf2889a484eb9e4d7b # ci-release
       with:
         rust-toolchain: ${{ inputs.rust-toolchain }}
 
